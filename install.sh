@@ -7,7 +7,7 @@ umask 077
 
 XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
-PACKAGE_TAG="v1.0.1"
+PACKAGE_TAG="v1.0.2"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -109,7 +109,7 @@ SOURCE_DIR="$WORK/source/$SOURCE_PREFIX"
 log "Installing Ubuntu dependencies"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q ca-certificates wget openssl python3 python3-venv python3-setuptools tar iproute2 >/dev/null
+apt-get install -y -q ca-certificates wget openssl python3 python3-venv python3-setuptools python3-wheel tar iproute2 >/dev/null
 
 if [[ -z ${XUI_SERVER_IP:-} ]]; then
     XUI_SERVER_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}}')

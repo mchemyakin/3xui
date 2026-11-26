@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer and an offline converte
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.1` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.2` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.1/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.2/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.1` source archive before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.2` source archive before installing it.
 2. Downloads official 3x-ui `v3.11.0` and verifies its pinned SHA-256 digest.
 3. Installs the native `/usr/local/x-ui` layout without running a third-party installer.
 4. Generates a strong random admin username/password, random panel base path, and random raw/JSON subscription paths.
