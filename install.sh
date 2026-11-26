@@ -7,7 +7,7 @@ umask 077
 
 XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
-PACKAGE_TAG="v1.0.2"
+PACKAGE_TAG="v1.0.3"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -297,11 +297,15 @@ for _ in $(seq 1 45); do
     sleep 1
 done
 systemctl is-active --quiet x-ui || die "x-ui.service did not become active"
-if ! /usr/local/x-ui/bin/xray-linux-amd64 run -test -c /usr/local/x-ui/bin/config.json > "$WORK/xray-config-test.log" 2>&1; then
-    if [[ ${XUI_DEBUG_INSTALL:-0} == 1 ]]; then
-        tail -n 50 "$WORK/xray-config-test.log" >&2
+if [[ -f /usr/local/x-ui/bin/config.json ]]; then
+    if ! /usr/local/x-ui/bin/xray-linux-amd64 run -test -c /usr/local/x-ui/bin/config.json > "$WORK/xray-config-test.log" 2>&1; then
+        if [[ ${XUI_DEBUG_INSTALL:-0} == 1 ]]; then
+            tail -n 50 "$WORK/xray-config-test.log" >&2
+        fi
+        die "Generated Xray configuration failed validation"
     fi
-    die "Generated Xray configuration failed validation"
+else
+    log "No inbound exists yet; Xray validation is deferred until the first inbound is created"
 fi
 
 export PANEL_USERNAME="$ADMIN_USERNAME"
