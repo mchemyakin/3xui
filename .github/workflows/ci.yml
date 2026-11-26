@@ -25,8 +25,11 @@ jobs:
       - uses: actions/checkout@v6
       - name: Package source for local installer smoke
         run: |
+          set -euo pipefail
+          version=$(awk -F'"' '/^PACKAGE_TAG=/{print $2}' install.sh | sed 's/^v//')
+          archive="3xui-${version}-source.tar.gz"
           mkdir -p dist
-          git archive --format=tar.gz --prefix=3xui-1.0.0/ -o dist/3xui-1.0.0-source.tar.gz HEAD
-          sha256sum dist/3xui-1.0.0-source.tar.gz > dist/3xui-1.0.0-source.tar.gz.sha256
+          git archive --format=tar.gz --prefix="3xui-${version}/" -o "dist/$archive" HEAD
+          sha256sum "dist/$archive" > "dist/$archive.sha256"
       - name: Install in clean Ubuntu 24.04 without VPN traffic
         run: bash tests/smoke_ubuntu.sh

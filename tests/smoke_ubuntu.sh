@@ -2,7 +2,9 @@
 set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-ARCHIVE="$ROOT/dist/3xui-1.0.0-source.tar.gz"
+VERSION=$(awk -F'"' '/^PACKAGE_TAG=/{print $2}' "$ROOT/install.sh" | sed 's/^v//')
+ARCHIVE="$ROOT/dist/3xui-${VERSION}-source.tar.gz"
+ARCHIVE_NAME=$(basename "$ARCHIVE")
 [[ -f $ARCHIVE && -f $ARCHIVE.sha256 ]] || { printf 'Run the CI source packaging step first.\n' >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || { printf 'Docker is required for the isolated Ubuntu smoke.\n' >&2; exit 1; }
 DIGEST=$(awk '{print $1}' "$ARCHIVE.sha256")
@@ -28,7 +30,7 @@ done
 [[ $status == running || $status == degraded ]] || { docker logs "$NAME"; exit 1; }
 
 docker exec \
-    -e XUI_SOURCE_ARCHIVE="/src/dist/3xui-1.0.0-source.tar.gz" \
+    -e XUI_SOURCE_ARCHIVE="/src/dist/$ARCHIVE_NAME" \
     -e XUI_SOURCE_SHA256="$DIGEST" \
     -e XUI_SERVER_IP=127.0.0.1 \
     -e XUI_ALLOW_NON_PUBLIC_IP=1 \
