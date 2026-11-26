@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sota-3xui-gateway"
+version = "1.0.0"
+description = "Sing-box sidecar and Xray conversion helpers for 3x-ui"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+sota-3xui-convert = "sota_3xui_gateway.cli:main"
+
+[tool.setuptools]
+packages = ["sota_3xui_gateway"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

@@ -1,0 +1,26 @@
+name: Release source archive
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create and upload source archive with checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          archive="3xui-${version}-source.tar.gz"
+          git archive --format=tar.gz --prefix="3xui-${version}/" -o "$archive" "$GITHUB_REF_NAME"
+          sha256sum "$archive" > "$archive.sha256"
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Source archive and SHA-256 for the pinned 3x-ui installer."
+          gh release upload --clobber "$GITHUB_REF_NAME" "$archive" "$archive.sha256"

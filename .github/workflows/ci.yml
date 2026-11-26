@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -e ".[test]"
+      - run: pytest
+      - run: bash -n install.sh tests/smoke_ubuntu.sh
+  clean-ubuntu-install:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package source for local installer smoke
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=3xui-1.0.0/ -o dist/3xui-1.0.0-source.tar.gz HEAD
+          sha256sum dist/3xui-1.0.0-source.tar.gz > dist/3xui-1.0.0-source.tar.gz.sha256
+      - name: Install in clean Ubuntu 24.04 without VPN traffic
+        run: bash tests/smoke_ubuntu.sh
