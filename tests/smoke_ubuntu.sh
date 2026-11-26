@@ -34,6 +34,7 @@ docker exec \
     -e XUI_SOURCE_SHA256="$DIGEST" \
     -e XUI_SERVER_IP=127.0.0.1 \
     -e XUI_ALLOW_NON_PUBLIC_IP=1 \
+    -e XUI_DEBUG_INSTALL=1 \
     "$NAME" bash /src/install.sh
 
 docker exec "$NAME" bash -c '

@@ -297,7 +297,12 @@ for _ in $(seq 1 45); do
     sleep 1
 done
 systemctl is-active --quiet x-ui || die "x-ui.service did not become active"
-/usr/local/x-ui/bin/xray-linux-amd64 run -test -c /usr/local/x-ui/bin/config.json > "$WORK/xray-config-test.log" 2>&1 || die "Generated Xray configuration failed validation"
+if ! /usr/local/x-ui/bin/xray-linux-amd64 run -test -c /usr/local/x-ui/bin/config.json > "$WORK/xray-config-test.log" 2>&1; then
+    if [[ ${XUI_DEBUG_INSTALL:-0} == 1 ]]; then
+        tail -n 50 "$WORK/xray-config-test.log" >&2
+    fi
+    die "Generated Xray configuration failed validation"
+fi
 
 export PANEL_USERNAME="$ADMIN_USERNAME"
 export PANEL_PASSWORD="$ADMIN_PASSWORD"
