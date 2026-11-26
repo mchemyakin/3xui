@@ -7,7 +7,7 @@ umask 077
 
 XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
-PACKAGE_TAG="v1.0.0"
+PACKAGE_TAG="v1.0.1"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -45,6 +45,11 @@ done
 . /etc/os-release
 [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || die "Only Ubuntu 24.04 is supported"
 [[ $(uname -m) == x86_64 ]] || die "The pinned release currently supports only x86_64/amd64"
+if ! command -v wget >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q
+    apt-get install -y -q ca-certificates wget >/dev/null
+fi
 for command_name in wget sha256sum tar awk grep; do
     command -v "$command_name" >/dev/null 2>&1 || die "Missing required command: $command_name"
 done
