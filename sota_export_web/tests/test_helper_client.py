@@ -1,10 +1,13 @@
 import asyncio
 import json
+import os
 import struct
 
 import pytest
 
 from app.helper_client import HelperClient, HelperError, HelperUnavailable
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="Unix domain sockets are unavailable on Windows")
 
 
 def test_uds_framing_and_response(tmp_path):

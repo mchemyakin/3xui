@@ -100,6 +100,7 @@ docker exec "$NAME" bash -c '
     systemctl is-enabled --quiet sota-export-web.service
     test "$(systemctl is-active sota-sing-box 2>/dev/null || true)" = inactive
     test "$(systemctl is-active sota-xray-custom 2>/dev/null || true)" = inactive
+    test "$(systemctl is-active sota-xray-latency 2>/dev/null || true)" = inactive
     test "$(stat -c %a /etc/x-ui/install-result.env)" = 600
     test "$(stat -c %a /etc/sota-export-web/install-result.env)" = 600
     test "$(stat -c %a /etc/sota-export-web/admin-password.bcrypt)" = 600
@@ -120,11 +121,16 @@ docker exec "$NAME" bash -c '
     /opt/sota-3xui-gateway/.venv/bin/sota-3xui-convert --help >/dev/null
     /opt/sota-sing-box/sing-box version | grep -q "sing-box version 1.12.12"
     /opt/sota-xray-custom/xray version >/dev/null
+    /opt/sota-xray-latency/xray version >/dev/null
+    test "$(stat -c %U:%G:%a /opt/sota-xray-latency)" = sotalatency:sotalatency:700
+    test "$(stat -c %U:%G:%a /etc/sota-xray-latency)" = sotalatency:sotalatency:700
+    test "$(stat -c %U:%G:%a /var/lib/sota-xray-latency)" = sotalatency:sotalatency:700
     systemd-analyze verify \
         /etc/systemd/system/sota-3xui-helper.service \
         /etc/systemd/system/sota-3xui-helper.socket \
         /etc/systemd/system/sota-sing-box.service \
         /etc/systemd/system/sota-xray-custom.service \
+        /etc/systemd/system/sota-xray-latency.service \
         /etc/systemd/system/sota-export-web.service
     admin_password=$(sed -n "s/^ADMIN_PASSWORD=//p" /etc/sota-export-web/install-result.env)
     test "$(curl -sS --noproxy "*" --max-time 15 -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/session)" = 403
@@ -156,6 +162,7 @@ docker exec "$NAME" bash -c '
     systemctl is-active --quiet sota-export-web.service
     test "$(systemctl is-active sota-sing-box 2>/dev/null || true)" = inactive
     test "$(systemctl is-active sota-xray-custom 2>/dev/null || true)" = inactive
+    test "$(systemctl is-active sota-xray-latency 2>/dev/null || true)" = inactive
 '
 
 docker exec -i "$NAME" python3 - <<'PY'

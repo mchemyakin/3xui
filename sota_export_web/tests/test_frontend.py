@@ -293,7 +293,7 @@ def test_latency_independent_intervals_conversion_bounds_and_no_legacy_payload()
 def test_latency_proxy_secret_clear_validation_and_clear_proxy():
     source = JS[JS.index("function renderLatencySettingsForm"):JS.index("async function loadLatencySettings")]
     assert 'type: "password"' in source
-    assert 'placeholder: "socks5://[user:pass@]host:port"' in source
+    assert 'placeholder: "socks5://… или vless://…"' in source
     assert 'autocomplete: "off"' in source
     assert "if (proxyUrl && clearProxy.checked)" in source
     assert "clear_proxy: clearProxy.checked" in source
@@ -313,12 +313,12 @@ def test_manual_route_switch_and_fallback_badges():
     assert "body.proxy_url" not in route
     assert "clear_proxy:" not in route
     assert "setTimeout" not in route
-    assert 'updateLatencyRouteMode(region, "proxy", reenable)' in JS
+    assert 'updateLatencyRouteMode(region, "proxy", reenable, settings.proxy?.scheme)' in JS
     assert 'updateLatencyRouteMode(region, "direct", direct)' in JS
-    assert "Снова использовать SOCKS5" in JS
+    assert "`Снова использовать ${schemeLabel}`" in JS
     assert "Использовать Direct" in JS
-    assert 'makeBadge("Direct (после сбоя SOCKS5)", "warning", "alert")' in JS
-    assert "SOCKS5 недоступен, включён Direct" in JS
+    assert 'makeBadge(`Direct (после сбоя ${schemeLabel})`, "warning", "alert")' in JS
+    assert "`${schemeLabel} недоступен, включён Direct`" in JS
     assert 'code === "proxy_preflight_failed"' in JS
     assert 'code === "proxy_circuit_failed"' in JS
     assert "Preflight fail: один direct pass" in JS
@@ -326,6 +326,28 @@ def test_manual_route_switch_and_fallback_badges():
     assert "Auto return нет" in JS
     assert "high latency не вызывает fallback" in JS
     assert "Metrics direct/proxy раздельны" in JS
+
+
+def test_proxy_scheme_vless_labels_sidecar_state_and_legacy_socks5_labels():
+    assert 'scheme === "vless" ? "VLESS" : "SOCKS5"' in JS
+    assert 'makeBadge(`Через ${schemeLabel}`, "info", "shield")' in JS
+    assert 'makeBadge(`Direct (после сбоя ${schemeLabel})`, "warning", "alert")' in JS
+    assert "function sidecarBadge(sidecar)" in JS
+    assert 'sidecar.state === "running"' in JS
+    assert 'sidecar.state === "stopped"' in JS
+    assert 'makeBadge(`Sidecar: ${sidecar.state}`' in JS
+    assert "sidecarBadge(settings.sidecar)" in JS
+    assert "sidecarBadge(state.latencyStatus?.sidecar)" in JS
+    assert "routeModeBadge(settings.route_mode, settings.fallback_active, settings.proxy?.scheme)" in JS
+    assert "state.latencyStatus?.proxy?.scheme" in JS
+    assert 'updateLatencyRouteMode(region, "proxy", reenable, settings.proxy?.scheme)' in JS
+    assert "proxyErrorText(settings.last_proxy_error, settings.proxy?.scheme)" in JS
+    assert 'placeholder: "socks5://… или vless://…"' in JS
+    assert "`Снова использовать ${schemeLabel}`" in JS
+    assert 'configured ? `${proxySchemeLabel(settings.proxy?.scheme)} configured` : "Прокси не настроен"' in JS
+    assert "Новый proxy (SOCKS5 или VLESS)" in JS
+    for forbidden in ("local_auth", "private_key", "settings.proxy_url", "settings.sidecar.uuid", "settings.sidecar.proxy_url"):
+        assert forbidden not in JS
 
 
 def test_latency_full_read_only_catalog_search_counts_and_compact_chips():

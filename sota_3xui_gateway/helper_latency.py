@@ -7,11 +7,13 @@ import ipaddress
 import json
 import os
 import random
+import secrets
 import select
 import socket
 import statistics
 import threading
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +22,11 @@ from typing import Any, Callable, Iterable, Mapping
 from .cli import load_staged_generation
 from .helper_sanitize import HelperError
 from .helper_socks5 import ProxyError, Socks5Connector, TargetConnectError, parse_socks5_url
+from .helper_vless_latency import (
+    VlessLatencySidecar,
+    local_socks_proxy,
+    render_vless_latency_config,
+)
 from .sources import SotaExportProvider
 from .state import GenerationStore, _atomic_write, _json_bytes, _private_dir
 
@@ -278,11 +285,12 @@ class LatencyTargetStore:
 
 
 class LatencySettingsStore:
-    def __init__(self, root: Path, default_enabled: bool) -> None:
+    def __init__(self, root: Path, default_enabled: bool, *, sidecar: Any | None = None) -> None:
         self.root = Path(root)
         self.manifest_path = self.root / "latency-settings.json"
         self.secret_path = self.root / "latency-proxy.json"
         self.default_enabled = default_enabled
+        self.sidecar = sidecar or VlessLatencySidecar()
         _private_dir(self.root)
 
     def _default(self) -> dict[str, Any]:
@@ -298,6 +306,7 @@ class LatencySettingsStore:
             "route_mode": "direct",
             "profile_fingerprint": DIRECT_PROFILE_FINGERPRINT,
             "proxy_configured": False,
+            "proxy_scheme": None,
             "proxy_fingerprint": None,
             "fallback_active": False,
             "last_proxy_error": None,
@@ -329,6 +338,12 @@ class LatencySettingsStore:
         )
         document.setdefault("fallback_active", False)
         document.setdefault("last_proxy_error", None)
+        document.setdefault("proxy_scheme", "socks5" if route == "proxy" else None)
+        if (
+            document["proxy_scheme"] not in {None, "socks5", "vless"}
+            or (route == "proxy" and document["proxy_scheme"] is None)
+        ):
+            raise HelperError("internal_error")
         if (
             not isinstance(document["proxy_configured"], bool)
             or not isinstance(document["fallback_active"], bool)
@@ -371,23 +386,47 @@ class LatencySettingsStore:
         document["interval_max_seconds"] = document[f"{route}_interval_max_seconds"]
         return document
 
-    def proxy(self) -> Any | None:
+    def _secret_document(self) -> dict[str, Any]:
         settings = self.load()
         if not settings["proxy_configured"]:
-            return None
+            raise HelperError("internal_error")
         try:
             if self.secret_path.stat().st_size > 8192:
                 raise ValueError
             document = json.loads(self.secret_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             raise HelperError("internal_error") from None
-        if not isinstance(document, dict) or document.get("schema_version") != 1:
+        if not isinstance(document, dict) or document.get("schema_version") not in {1, 2}:
             raise HelperError("internal_error")
-        proxy = parse_socks5_url(document.get("proxy_url"))
+        scheme = document.get("scheme", "socks5")
+        if scheme != settings["proxy_scheme"]:
+            raise HelperError("internal_error")
         fingerprint = hashlib.sha256(document["proxy_url"].encode("utf-8")).hexdigest()
         if fingerprint != settings["proxy_fingerprint"]:
             raise HelperError("internal_error")
-        return proxy
+        return document
+
+    def local_auth(self) -> dict[str, str]:
+        document = self._secret_document()
+        auth = document.get("local_auth")
+        if (
+            not isinstance(auth, dict)
+            or not isinstance(auth.get("username"), str)
+            or not isinstance(auth.get("password"), str)
+            or not auth["username"]
+            or not auth["password"]
+        ):
+            raise HelperError("internal_error")
+        return auth
+
+    def proxy(self) -> Any | None:
+        settings = self.load()
+        if not settings["proxy_configured"]:
+            return None
+        document = self._secret_document()
+        if settings["proxy_scheme"] == "vless":
+            return local_socks_proxy(self.local_auth())
+        return parse_socks5_url(document["proxy_url"])
 
     def dto(self) -> dict[str, Any]:
         settings = self.load()
@@ -401,11 +440,16 @@ class LatencySettingsStore:
             "proxy_interval_max_seconds": settings["proxy_interval_max_seconds"],
             "proxy": {
                 "configured": settings["proxy_configured"],
-                "scheme": "socks5" if settings["proxy_configured"] else None,
+                "scheme": settings["proxy_scheme"] if settings["proxy_configured"] else None,
             },
             "route_mode": settings["route_mode"],
             "fallback_active": settings["fallback_active"],
             "last_proxy_error": settings["last_proxy_error"],
+            "sidecar": (
+                self.sidecar.status(True).dto()
+                if settings["proxy_configured"] and settings["proxy_scheme"] == "vless"
+                else None
+            ),
         }
 
     def save(
@@ -464,21 +508,61 @@ class LatencySettingsStore:
             ranges[profile] = sorted(values)
         fingerprint = current["profile_fingerprint"]
         proxy_configured = current["proxy_configured"]
+        proxy_scheme = current["proxy_scheme"]
         proxy_fingerprint = current["proxy_fingerprint"]
         fallback_active = current["fallback_active"]
         last_proxy_error = current["last_proxy_error"]
         if proxy_url is not None:
-            parse_socks5_url(proxy_url)
+            try:
+                scheme = urllib.parse.urlsplit(proxy_url).scheme
+            except (TypeError, ValueError):
+                raise HelperError("invalid_request") from None
+            if scheme not in {"socks5", "vless"}:
+                raise HelperError("invalid_request")
+            if scheme == "socks5":
+                parse_socks5_url(proxy_url)
+            else:
+                render_vless_latency_config(
+                    proxy_url, {"username": "validation", "password": "validation"}
+                )
             route_mode = "proxy"
             proxy_configured = True
+            proxy_scheme = scheme
             proxy_fingerprint = hashlib.sha256(proxy_url.encode("utf-8")).hexdigest()
             fingerprint = proxy_fingerprint
             fallback_active = False
             last_proxy_error = None
-            _atomic_write(
-                self.secret_path,
-                _json_bytes({"schema_version": 1, "proxy_url": proxy_url}),
-            )
+            local_auth = None
+            if scheme == "vless":
+                if current["proxy_scheme"] == "vless":
+                    try:
+                        local_auth = self.local_auth()
+                    except HelperError:
+                        local_auth = None
+                if local_auth is None:
+                    local_auth = {
+                        "username": secrets.token_urlsafe(12),
+                        "password": secrets.token_urlsafe(24),
+                    }
+            secret_document = {
+                "schema_version": 2,
+                "scheme": scheme,
+                "proxy_url": proxy_url,
+            }
+            if local_auth is not None:
+                secret_document["local_auth"] = local_auth
+            previous_secret = self.secret_path.read_bytes() if self.secret_path.exists() else None
+            _atomic_write(self.secret_path, _json_bytes(secret_document))
+            if scheme == "vless":
+                try:
+                    self.sidecar.prepare(proxy_url, local_auth)
+                except Exception:
+                    if previous_secret is None:
+                        self.secret_path.unlink(missing_ok=True)
+                    else:
+                        _atomic_write(self.secret_path, previous_secret)
+                    self.sidecar.rollback()
+                    raise HelperError("deployment_failed") from None
         elif clear_proxy:
             route_mode = "direct"
             proxy_configured = False
@@ -497,6 +581,10 @@ class LatencySettingsStore:
             )
             fallback_active = False
             last_proxy_error = None
+        if clear_proxy and current["proxy_scheme"] == "vless":
+            self.sidecar.stop(remove_config=True)
+        elif route_mode == "direct" and current["proxy_scheme"] == "vless":
+            self.sidecar.stop()
         document = {
             "schema_version": 1,
             "scheduler_enabled": enabled,
@@ -509,6 +597,7 @@ class LatencySettingsStore:
             "route_mode": route_mode,
             "profile_fingerprint": fingerprint,
             "proxy_configured": proxy_configured,
+            "proxy_scheme": proxy_scheme,
             "proxy_fingerprint": proxy_fingerprint,
             "fallback_active": fallback_active,
             "last_proxy_error": last_proxy_error,
@@ -536,6 +625,8 @@ class LatencySettingsStore:
         document["profile_fingerprint"] = DIRECT_PROFILE_FINGERPRINT
         document["fallback_active"] = True
         document["last_proxy_error"] = reason
+        if current["proxy_scheme"] == "vless":
+            self.sidecar.stop()
         _atomic_write(self.manifest_path, _json_bytes(document))
         route_changed = (
             current["route_mode"] != "direct"
@@ -560,6 +651,7 @@ class LatencyManager:
         after_commit: Callable[[str], Any] | None = None,
         settings_store: LatencySettingsStore | None = None,
         proxy_connector: Callable[[str, int, float], float | None] | None = None,
+        sidecar: Any | None = None,
         custom_targets: Callable[[], dict[str, dict[str, str]]] | None = None,
     ) -> None:
         self.state_root = Path(state_root)
@@ -575,6 +667,7 @@ class LatencyManager:
         self.settings_store = settings_store or LatencySettingsStore(
             self.state_root / "helper",
             enabled if default_enabled is None else default_enabled,
+            sidecar=sidecar,
         )
         self.proxy_connector = proxy_connector
         self.custom_targets = custom_targets
@@ -788,6 +881,7 @@ class LatencyManager:
             "fallback_active": self.settings_store.load()["fallback_active"],
             "last_proxy_error": self.settings_store.load()["last_proxy_error"],
             "last_proxy_error_stage": scheduler.get("last_proxy_error_stage"),
+            "sidecar": self.settings_get()["sidecar"],
             "cache": {
                 "generation_count": len(document["nodes"]),
                 "node_count": len(entries),
@@ -894,6 +988,8 @@ class LatencyManager:
                 fallback_from_proxy = False
                 proxy_error_stage = None
                 try:
+                    if route_mode == "proxy" and self.settings_store.load()["proxy_scheme"] == "vless":
+                        self.settings_store.sidecar.ensure_running()
                     if route_mode == "proxy" and gateways:
                         first = ping_gateway(gateways[0]["address"], connector)
                         preflight_complete = True
@@ -908,6 +1004,15 @@ class LatencyManager:
                         measurements = refresh_cached_gateways(
                             gateways, connector=connector, max_workers=CONCURRENCY
                         )
+                except HelperError as exc:
+                    if exc.code != "deployment_failed":
+                        raise
+                    self._activate_fallback("proxy_preflight_failed")
+                    fallback_from_proxy = True
+                    proxy_error_stage = "proxy_protocol"
+                    measurements = refresh_cached_gateways(
+                        gateways, connector=self.connector, max_workers=CONCURRENCY
+                    )
                 except ProxyError as exc:
                     proxy_error_stage = exc.stage if exc.stage in {
                         "proxy_connect", "proxy_auth", "proxy_protocol", "proxy_timeout"
@@ -920,6 +1025,12 @@ class LatencyManager:
                     measurements = refresh_cached_gateways(
                         gateways, connector=self.connector, max_workers=CONCURRENCY
                     )
+                if (
+                    route_mode == "proxy"
+                    and gateways
+                    and all(value is None for value in measurements.values())
+                ):
+                    return self._skip("completed_with_errors")
                 with self._state_lock:
                     document = self._load()
                     cached_nodes = document["nodes"].setdefault(active_id, {})

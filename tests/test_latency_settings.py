@@ -37,6 +37,7 @@ def test_settings_validation_swap_no_immediate_persistence_and_secret_sanitizati
         "route_mode": "direct",
         "fallback_active": False,
         "last_proxy_error": None,
+        "sidecar": None,
     }
 
     changed = helper.handle(request("latency.settings_set", {
@@ -60,6 +61,7 @@ def test_settings_validation_swap_no_immediate_persistence_and_secret_sanitizati
         "route_mode": "proxy",
         "fallback_active": False,
         "last_proxy_error": None,
+        "sidecar": None,
     }
     assert probes == []
     status = helper.latency.status()

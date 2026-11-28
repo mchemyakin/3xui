@@ -252,6 +252,7 @@ def settings_dto():
         "proxy_interval_max_seconds": 1200,
         "proxy": {"configured": True, "scheme": "socks5"},
         "route_mode": "proxy",
+        "sidecar": None,
         "fallback_active": True,
         "last_proxy_error": "proxy_circuit_failed",
         "proxy_url": SECRET,
@@ -558,6 +559,74 @@ def test_latency_settings_ipv6_auth_proxy_secret_and_reversed_pass_through(caplo
         )
         assert proxy_url not in response.text and "proxy-secret" not in response.text
     assert proxy_url not in caplog.text and "proxy-secret" not in caplog.text
+
+
+def test_latency_settings_vless_and_sanitized_sidecar_state(caplog):
+    helper = FakeHelper()
+    proxy_url = (
+        "vless://11111111-1111-4111-8111-111111111111@[2001:db8::1]:443"
+        "?security=reality&pbk=vless-key-secret&sid=vless-id-secret#Latency"
+    )
+    sidecar = {
+        "configured": True,
+        "state": "running",
+        "local_auth": {"username": "secret-user", "password": "secret-password"},
+        "proxy_url": proxy_url,
+        "uuid": "vless-uuid-secret",
+        "private_key": "vless-private-key-secret",
+    }
+    helper.results["latency.settings_set"].update(
+        proxy={"configured": True, "scheme": "vless"}, sidecar=sidecar
+    )
+    helper.results["latency.settings_get"].update(
+        proxy={"configured": True, "scheme": "vless"}, sidecar=sidecar
+    )
+    helper.results["latency.status"].update(
+        proxy={"configured": True, "scheme": "vless"}, sidecar=sidecar
+    )
+    payload = {"proxy_url": proxy_url, "operation_id": "vless-latency"}
+    with secure_client(make_application(helper)) as client:
+        response = client.patch("/api/admin/latency/settings", json=payload)
+        assert response.status_code == 200
+        assert helper.calls[-1] == (
+            "latency.settings_set", {**payload, "clear_proxy": False}
+        )
+        assert response.json()["proxy"] == {"configured": True, "scheme": "vless"}
+        assert response.json()["sidecar"] == {"configured": True, "state": "running"}
+        for result in (
+            response,
+            client.get("/api/admin/latency/settings"),
+            client.get("/api/admin/latency"),
+        ):
+            assert result.json()["sidecar"] == {"configured": True, "state": "running"}
+            assert proxy_url not in result.text
+            assert "vless-key-secret" not in result.text
+            assert "vless-id-secret" not in result.text
+            assert "local_auth" not in result.text
+            assert "secret-password" not in result.text
+            assert "vless-uuid-secret" not in result.text
+            assert "vless-private-key-secret" not in result.text
+    assert proxy_url not in caplog.text
+    assert "vless-key-secret" not in caplog.text
+    assert "vless-id-secret" not in caplog.text
+    assert "secret-password" not in caplog.text
+
+
+def test_latency_settings_invalid_vless_does_not_leak_secret(caplog):
+    helper = FakeHelper()
+    proxy_url = "vless://not-a-uuid:vless-auth-secret@example.com:443"
+    with secure_client(make_application(helper)) as client:
+        response = client.patch(
+            "/api/admin/latency/settings",
+            json={"proxy_url": proxy_url, "operation_id": "invalid-vless"},
+        )
+        assert response.status_code == 422
+        assert response.json() == {"detail": "Invalid request."}
+        assert proxy_url not in response.text
+        assert "vless-auth-secret" not in response.text
+        assert helper.calls == []
+    assert proxy_url not in caplog.text
+    assert "vless-auth-secret" not in caplog.text
 
 
 @pytest.mark.parametrize(

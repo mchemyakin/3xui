@@ -9,7 +9,7 @@ XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
 SING_BOX_VERSION="1.12.12"
 SING_BOX_ARCHIVE_SHA256="7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f"
-PACKAGE_TAG="v1.0.4"
+PACKAGE_TAG="v1.0.5"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -107,9 +107,9 @@ awk -v prefix="$SOURCE_PREFIX" '
 for required in \
     install.sh pyproject.toml \
     sota_3xui_gateway/cli.py sota_3xui_gateway/gateway.py sota_3xui_gateway/xray.py \
-    sota_3xui_gateway/helper_server.py \
+    sota_3xui_gateway/helper_server.py sota_3xui_gateway/helper_vless_latency.py \
     deploy/sota-3xui-helper.service deploy/sota-3xui-helper.socket \
-    deploy/sota-sing-box.service deploy/sota-xray-custom.service \
+    deploy/sota-sing-box.service deploy/sota-xray-custom.service deploy/sota-xray-latency.service \
     sota_export_web/pyproject.toml sota_export_web/app/main.py \
     sota_export_web/app/admin.py sota_export_web/app/static/index.html \
     sota_export_web/deploy/sota-export-web.service \
@@ -455,6 +455,18 @@ install -d -o root -g root -m 700 /var/lib/sota-3xui-gateway
 install -d -o sotagateway -g sotagateway -m 700 /var/lib/sota-sing-box /var/lib/sota-xray-custom
 install -d -o root -g sotagateway -m 750 /etc/sota-sing-box /etc/sota-xray-custom
 install -d -o root -g root -m 755 /opt/sota-sing-box /opt/sota-xray-custom
+if ! id sotalatency >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin sotalatency
+fi
+install -d -o sotalatency -g sotalatency -m 700 /opt/sota-xray-latency /etc/sota-xray-latency /var/lib/sota-xray-latency
+LATENCY_XRAY=/usr/local/x-ui/bin/xray
+if [[ ! -x $LATENCY_XRAY ]]; then
+    LATENCY_XRAY=/usr/local/x-ui/bin/xray-linux-amd64
+fi
+[[ -x $LATENCY_XRAY ]] || die "Installed Xray binary is missing for the latency sidecar"
+install -m 755 "$LATENCY_XRAY" /opt/sota-xray-latency/xray
+install -m 644 "$SOURCE_DIR/deploy/sota-xray-latency.service" /etc/systemd/system/
+# The latency unit is installed disabled; the helper starts it only after a valid config exists.
 
 log "Installing pinned sing-box v${SING_BOX_VERSION}"
 SING_BOX_BINARY=/opt/sota-sing-box/sing-box

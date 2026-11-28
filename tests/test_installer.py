@@ -76,16 +76,18 @@ def test_clean_install_order_is_official_then_helper_then_admin():
 
 
 def test_future_release_and_source_archive_contain_control_and_helper():
-    assert 'PACKAGE_TAG="v1.0.4"' in INSTALLER
+    assert 'PACKAGE_TAG="v1.0.5"' in INSTALLER
     for required in (
         "sota_export_web/deploy/install_public.sh",
         "sota_export_web/app/main.py",
         "sota_export_web/app/admin.py",
         "sota_export_web/app/static/index.html",
         "sota_3xui_gateway/helper_server.py",
+        "sota_3xui_gateway/helper_vless_latency.py",
         "deploy/sota-3xui-helper.service",
         "deploy/sota-sing-box.service",
         "deploy/sota-xray-custom.service",
+        "deploy/sota-xray-latency.service",
     ):
         assert required in INSTALLER
     assert 'bash -n "$ADMIN_INSTALLER"' in INSTALLER
@@ -122,6 +124,7 @@ def test_helper_sidecars_and_state_are_installed_without_vpn_activation():
         if "systemctl" in line:
             assert "sota-sing-box" not in line
             assert "sota-xray-custom" not in line
+            assert "sota-xray-latency" not in line
     helper_unit = (ROOT / "deploy/sota-3xui-helper.service").read_text(encoding="utf-8")
     assert "Environment=SOTA_HELPER_LATENCY_ENABLED=1" in helper_unit
     assert "Environment=SOTA_HELPER_LATENCY_DEFAULT_ENABLED=0" in helper_unit
@@ -207,6 +210,7 @@ def test_deployed_units_pass_systemd_verify_when_available(tmp_path):
         ROOT / "deploy/sota-3xui-helper.socket",
         ROOT / "deploy/sota-sing-box.service",
         ROOT / "deploy/sota-xray-custom.service",
+        ROOT / "deploy/sota-xray-latency.service",
         ROOT / "sota_export_web/deploy/sota-export-web.service",
     ):
         lines = []

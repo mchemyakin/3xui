@@ -2,6 +2,7 @@ import io
 import ipaddress
 import json
 import re
+import uuid
 import zipfile
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Literal
@@ -241,22 +242,34 @@ def _proxy_url(value: str) -> str:
     try:
         parsed = urlsplit(value)
         port = parsed.port
-        username = unquote(parsed.username or "")
-        password = unquote(parsed.password or "")
         host = parsed.hostname
         if (
-            parsed.scheme != "socks5"
-            or not host
+            not host
             or port is None
             or not 1 <= port <= 65535
+            or len(host) > 253
+            or any(character in host for character in "/?#@")
+        ):
+            raise ValueError("Invalid proxy URL")
+        if parsed.scheme == "vless":
+            if (
+                not parsed.username
+                or parsed.password
+                or parsed.path not in {"", "/"}
+            ):
+                raise ValueError("Invalid proxy URL")
+            uuid.UUID(parsed.username)
+            return value
+        username = unquote(parsed.username or "")
+        password = unquote(parsed.password or "")
+        if (
+            parsed.scheme != "socks5"
             or parsed.path not in {"", "/"}
             or parsed.query
             or parsed.fragment
             or len(username.encode("utf-8")) > 255
             or len(password.encode("utf-8")) > 255
             or (password and not username)
-            or len(host) > 253
-            or any(character in host for character in "/?#@")
         ):
             raise ValueError("Invalid proxy URL")
     except (ValueError, UnicodeError):
@@ -478,6 +491,27 @@ def _fallback(value: dict[str, Any]) -> dict[str, Any]:
     return {"fallback_active": fallback_active, "last_proxy_error": last_proxy_error}
 
 
+def _proxy_metadata(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or type(value.get("configured")) is not bool:
+        raise HelperError("protocol_error")
+    scheme = value.get("scheme")
+    if scheme not in {None, "socks5", "vless"}:
+        raise HelperError("protocol_error")
+    return {"configured": value["configured"], "scheme": scheme}
+
+
+def _sidecar(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, dict)
+        or type(value.get("configured")) is not bool
+        or value.get("state") not in {"running", "stopped"}
+    ):
+        raise HelperError("protocol_error")
+    return {"configured": value["configured"], "state": value["state"]}
+
+
 def _latency_settings(value: dict[str, Any]) -> dict[str, Any]:
     return _fields(
         value,
@@ -491,8 +525,9 @@ def _latency_settings(value: dict[str, Any]) -> dict[str, Any]:
             "proxy_interval_max_seconds",
         ),
     ) | {
-        "proxy": _fields(value.get("proxy"), ("configured", "scheme")),
+        "proxy": _proxy_metadata(value.get("proxy")),
         "route_mode": _route_mode(value.get("route_mode")),
+        "sidecar": _sidecar(value.get("sidecar")),
     } | _fallback(value)
 
 
@@ -541,7 +576,8 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         if "route_mode" in value:
             result["route_mode"] = _route_mode(value["route_mode"])
         if "proxy" in value:
-            result["proxy"] = _fields(value["proxy"], ("configured", "scheme"))
+            result["proxy"] = _proxy_metadata(value["proxy"])
+        result["sidecar"] = _sidecar(value.get("sidecar"))
         return result
     if method == "latency.refresh":
         fallback_from_proxy = value.get("fallback_from_proxy", False)

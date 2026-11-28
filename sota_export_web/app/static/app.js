@@ -11,7 +11,7 @@ const routeMeta = {
   dashboard: { title: "Обзор", kicker: "Центр управления", description: "Состояние инфраструктуры и активной конфигурации." },
   groups: { title: "Группы", kicker: "Единый центр управления", description: "Generations, экспорт, узлы и автоматический выбор." },
   custom: { title: "Custom upstreams", kicker: "Xray custom nodes", description: "VLESS import, transport, адреса и управление custom upstreams." },
-  latency: { title: "Замеры", kicker: "Latency control", description: "Status, schedule, Direct/SOCKS5 routes и ручной TCP pass." },
+  latency: { title: "Замеры", kicker: "Latency control", description: "Status, schedule, Direct/proxy routes и ручной TCP pass." },
   backups: { title: "Резервные копии", kicker: "Восстановление", description: "Список копий, даты, размеры и создание вручную." },
   settings: { title: "Настройки", kicker: "Система", description: "Версии, состояние helper и службы." },
 };
@@ -99,11 +99,23 @@ function makeBadge(text, tone = "neutral", withIcon = null) {
   return badge;
 }
 
-function routeModeBadge(routeMode, fallbackActive = false) {
-  if (routeMode === "direct" && fallbackActive) return makeBadge("Direct (после сбоя SOCKS5)", "warning", "alert");
-  if (routeMode === "proxy") return makeBadge("Через SOCKS5", "info", "shield");
+function proxySchemeLabel(scheme) {
+  return scheme === "vless" ? "VLESS" : "SOCKS5";
+}
+
+function routeModeBadge(routeMode, fallbackActive = false, scheme = null) {
+  const schemeLabel = proxySchemeLabel(scheme);
+  if (routeMode === "direct" && fallbackActive) return makeBadge(`Direct (после сбоя ${schemeLabel})`, "warning", "alert");
+  if (routeMode === "proxy") return makeBadge(`Через ${schemeLabel}`, "info", "shield");
   if (routeMode === "direct") return makeBadge("Прямые замеры", "neutral", "server");
   return makeBadge("Маршрут неизвестен", "neutral");
+}
+
+function sidecarBadge(sidecar) {
+  if (!sidecar || !sidecar.state) return null;
+  const running = sidecar.state === "running";
+  const tone = running ? "success" : sidecar.state === "stopped" ? "danger" : "neutral";
+  return makeBadge(`Sidecar: ${sidecar.state}`, tone);
 }
 
 async function ensureSession() {
@@ -561,7 +573,7 @@ async function loadLatencyServers(version) {
     return;
   }
   if (version !== state.routeVersion) return;
-  routeBadge.replaceChildren(routeModeBadge(state.latencyStatus?.route_mode || catalog.route_mode, state.latencyStatus?.fallback_active));
+  routeBadge.replaceChildren(routeModeBadge(state.latencyStatus?.route_mode || catalog.route_mode, state.latencyStatus?.fallback_active, state.latencyStatus?.proxy?.scheme));
   const rows = flattenLatencyServers(catalog);
   const groupOptions = new Map();
   for (const item of rows) if (!groupOptions.has(item.groupKey)) groupOptions.set(item.groupKey, item.groupName);
@@ -1395,7 +1407,8 @@ function renderLatencyPanel() {
   panel.replaceChildren();
   panel.append(dom("div", { className: "card-heading" },
     dom("div", {}, dom("h2", { text: "TCP latency" }), dom("p", { text: "Кэш измерений и ручное обновление без периодического browser polling." })),
-    routeModeBadge(state.latencyStatus?.route_mode || state.upstream?.route_mode, state.latencyStatus?.fallback_active)));
+    routeModeBadge(state.latencyStatus?.route_mode || state.upstream?.route_mode, state.latencyStatus?.fallback_active, state.latencyStatus?.proxy?.scheme),
+    sidecarBadge(state.latencyStatus?.sidecar)));
   if (state.latencyError) {
     const retry = makeButton("Загрузить статус", { icon: "refresh", variant: "secondary", small: true });
     retry.addEventListener("click", () => withPending(retry, () => loadLatencyStatus()));
@@ -1437,7 +1450,7 @@ function renderLatencyPanel() {
         const result = await api("/api/admin/latency/refresh", { method: "POST", body: { confirm: true } });
         if (result.fallback_from_proxy === true) {
           state.latencySettingsCache = await api("/api/admin/latency/settings");
-          showToast(`SOCKS5 недоступен, включён Direct. TCP pass: ${formatNumber(result.succeeded)} успешно, ${formatNumber(result.failed)} ошибок. Settings и catalog обновлены.`, "error");
+          showToast(`${proxySchemeLabel(state.latencyStatus?.proxy?.scheme)} недоступен, включён Direct. TCP pass: ${formatNumber(result.succeeded)} успешно, ${formatNumber(result.failed)} ошибок. Settings и catalog обновлены.`, "error");
         } else {
           state.latencySettingsCache = null;
           showToast(`TCP pass завершён: ${formatNumber(result.succeeded)} успешно, ${formatNumber(result.failed)} ошибок. Каталог обновляется.`, result.failed ? "info" : "success");
@@ -1487,20 +1500,22 @@ function latencyIntervalField(labelText, id, seconds) {
     dom("label", { text: labelText, attrs: { for: id } }), dom("div", { className: "interval-input" }, input, unit)) };
 }
 
-function proxyErrorText(code) {
-  if (code === "proxy_preflight_failed") return "Preflight: SOCKS5 не прошёл проверку перед pass.";
-  if (code === "proxy_circuit_failed") return "Circuit: SOCKS5 отказал во время pass.";
+function proxyErrorText(code, scheme = null) {
+  const schemeLabel = proxySchemeLabel(scheme);
+  if (code === "proxy_preflight_failed") return `Preflight: ${schemeLabel} не прошёл проверку перед pass.`;
+  if (code === "proxy_circuit_failed") return `Circuit: ${schemeLabel} отказал во время pass.`;
   return "Причина недоступности не раскрыта.";
 }
 
-async function updateLatencyRouteMode(region, routeMode, button) {
+async function updateLatencyRouteMode(region, routeMode, button, scheme = null) {
   const proxy = routeMode === "proxy";
+  const schemeLabel = proxySchemeLabel(scheme);
   const confirmed = await showConfirm({
-    title: proxy ? "Снова использовать SOCKS5?" : "Использовать Direct?",
+    title: proxy ? `Снова использовать ${schemeLabel}?` : "Использовать Direct?",
     description: proxy
       ? "Будет отправлен только route_mode=proxy. Credentials сохранятся; автоматического возврата к proxy в будущем нет."
       : "Будет отправлен только route_mode=direct. Proxy credentials сохранятся; clear_proxy и proxy_url не передаются.",
-    confirmLabel: proxy ? "Использовать SOCKS5" : "Использовать Direct",
+    confirmLabel: proxy ? `Использовать ${schemeLabel}` : "Использовать Direct",
   });
   if (!confirmed) return;
   await withPending(button, async () => {
@@ -1508,7 +1523,7 @@ async function updateLatencyRouteMode(region, routeMode, button) {
       const result = await api("/api/admin/latency/settings", { method: "PATCH", body: { route_mode: routeMode } });
       state.latencySettingsCache = null;
       renderLatencySettingsForm(region, result);
-      showToast(proxy ? "SOCKS5 снова выбран для следующих замеров." : "Direct выбран; proxy credentials сохранены.", "success");
+      showToast(proxy ? `${schemeLabel} снова выбран для следующих замеров.` : "Direct выбран; proxy credentials сохранены.", "success");
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Не удалось изменить route mode.", "error");
     }
@@ -1523,17 +1538,18 @@ function renderLatencySettingsForm(region, settings) {
   const proxyMax = latencyIntervalField("Максимум", "latency-proxy-interval-max", settings.proxy_interval_max_seconds);
   const proxyInput = dom("input", {
     className: "key-input",
-    attrs: { id: "latency-proxy-url", name: "new-proxy-url", type: "password", placeholder: "socks5://[user:pass@]host:port", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: 2048 },
+    attrs: { id: "latency-proxy-url", name: "new-proxy-url", type: "password", placeholder: "socks5://… или vless://…", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: 2048 },
   });
   const clearProxy = dom("input", { attrs: { id: "latency-clear-proxy", type: "checkbox" } });
   const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
   const save = makeButton("Сохранить замеры", { icon: "check", variant: "primary", type: "submit" });
   const configured = settings.proxy?.configured === true;
+  const schemeLabel = proxySchemeLabel(settings.proxy?.scheme);
   const fallbackActive = configured && settings.route_mode === "direct" && settings.fallback_active === true;
   const routeControls = dom("div", { className: "button-group" });
   if (fallbackActive) {
-    const reenable = makeButton("Снова использовать SOCKS5", { icon: "refresh", variant: "primary", small: true });
-    reenable.addEventListener("click", () => updateLatencyRouteMode(region, "proxy", reenable));
+    const reenable = makeButton(`Снова использовать ${schemeLabel}`, { icon: "refresh", variant: "primary", small: true });
+    reenable.addEventListener("click", () => updateLatencyRouteMode(region, "proxy", reenable, settings.proxy?.scheme));
     routeControls.append(reenable);
   }
   if (configured && settings.route_mode === "proxy") {
@@ -1543,12 +1559,13 @@ function renderLatencySettingsForm(region, settings) {
   }
   const fallbackWarning = fallbackActive
     ? dom("div", { className: "notice warning", attrs: { role: "alert" } }, icon("alert"),
-      dom("div", {}, dom("strong", { text: "SOCKS5 недоступен, включён Direct" }), dom("p", { text: proxyErrorText(settings.last_proxy_error) })))
+      dom("div", {}, dom("strong", { text: `${schemeLabel} недоступен, включён Direct` }), dom("p", { text: proxyErrorText(settings.last_proxy_error, settings.proxy?.scheme) })))
     : null;
   const form = dom("form", { className: "form-grid", attrs: { autocomplete: "off" } },
     dom("div", { className: "latency-settings-status" },
-      routeModeBadge(settings.route_mode, settings.fallback_active),
-      makeBadge(configured ? "SOCKS5 configured" : "Прокси не настроен", configured ? "info" : "neutral")),
+      routeModeBadge(settings.route_mode, settings.fallback_active, settings.proxy?.scheme),
+      sidecarBadge(settings.sidecar),
+      makeBadge(configured ? `${proxySchemeLabel(settings.proxy?.scheme)} configured` : "Прокси не настроен", configured ? "info" : "neutral")),
     routeControls,
     fallbackWarning,
     dom("label", { className: "switch-field", attrs: { for: scheduler.id } }, scheduler,
@@ -1558,12 +1575,12 @@ function renderLatencySettingsForm(region, settings) {
       dom("div", { className: "interval-grid" }, directMin.field, directMax.field),
       dom("p", { className: "field-hint", text: "Минимум 5 минут, максимум 7 дней." })),
     dom("fieldset", { className: "schedule-block" },
-      dom("legend", { text: "Через SOCKS5" }),
+      dom("legend", { text: `Через ${schemeLabel}` }),
       dom("div", { className: "interval-grid" }, proxyMin.field, proxyMax.field),
       dom("p", { className: "field-hint", text: "Минимум 1 минута, максимум 7 дней. Частые probes могут быть ограничены провайдером." })),
     dom("p", { className: "field-hint", text: "Равные и reversed значения допускаются: диапазон будет нормализован, например 5–3 → 3–5. Active route использует свой диапазон; inactive сохраняется без переноса current run. Route switch выбирает next run по новому диапазону. Сохранение не запускает probe сразу." }),
     dom("div", { className: "field" },
-      dom("label", { text: "Новый SOCKS5 proxy", attrs: { for: proxyInput.id } }), proxyInput,
+      dom("label", { text: "Новый proxy (SOCKS5 или VLESS)", attrs: { for: proxyInput.id } }), proxyInput,
       dom("p", { className: "field-hint", text: "Текущий proxy URL не загружается и не подставляется. Оставьте поле пустым, чтобы сохранить текущий proxy." })),
     dom("label", { className: "checkbox-field", attrs: { for: clearProxy.id } }, clearProxy,
       dom("span", { text: "Удалить прокси / использовать напрямую" })),
@@ -1594,7 +1611,7 @@ function renderLatencySettingsForm(region, settings) {
       return;
     }
     if (!validRange([proxyIntervalMin, proxyIntervalMax], 60)) {
-      error.textContent = "Через SOCKS5: проверьте диапазон от 1 минуты до 7 дней.";
+      error.textContent = `Через ${schemeLabel}: проверьте диапазон от 1 минуты до 7 дней.`;
       error.hidden = false;
       return;
     }
@@ -1622,7 +1639,7 @@ function renderLatencySettingsForm(region, settings) {
   });
   region.replaceChildren(dom("div", {},
     dom("div", { className: "card-heading" },
-      dom("div", {}, dom("h2", { text: "Замеры задержек" }), dom("p", { text: "Schedule, random interval и отдельный SOCKS5 route" })), icon("settings")), form));
+      dom("div", {}, dom("h2", { text: "Замеры задержек" }), dom("p", { text: "Schedule, random interval и отдельный Direct/proxy route" })), icon("settings")), form));
 }
 
 async function loadLatencySettings(region, version = state.routeVersion) {

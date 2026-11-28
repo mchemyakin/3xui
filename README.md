@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer, the root helper and si
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.4` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.5` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.4/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.5/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.4` source archive, including `sota_export_web`, before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.5` source archive, including `sota_export_web`, before installing it.
 2. Downloads official 3x-ui `v3.11.0`, verifies its pinned SHA-256 digest, installs the native `/usr/local/x-ui` layout, and completes its HTTPS/API health checks first.
 3. Generates persistent random admin credentials and random panel/subscription paths only on a fresh install. The certificate contains the server IPv4 SAN.
 4. Uses admin TCP `18443`, subscription TCP `18444`, and reserves TCP `38443` for a future AUTO inbound without creating that inbound.
@@ -233,6 +233,10 @@ Cached auto failover is configurable per group and defaults to enabled for every
 
 Per-generation/node quarantine is stored beside the dynamic layout and copied to imported generations by stable `node_id`. Two consecutive bad full passes (attempt error or latency of at least 400 ms) quarantine a node; two consecutive successful passes at most 250 ms recover it. Results of 251–399 ms reset both node-level streaks without changing enabled state. Catalog servers expose `enabled`, `disabled`, `bad_streak`, `good_streak`, `disabled_since`, and sanitized `last_change_reason`; these streaks are separate from the group auto streak. Quarantined nodes remain visible as `disabled`, are excluded from selectors and auto/manual candidates, and cannot be silently re-enabled by membership updates. A selected node without an enabled good replacement remains active as `degraded`, and quarantine never removes the last available node. Auto replacement is selected before the old node is quarantined; recovery does not bypass the no-auto-return invariant. Multi-group transitions share one candidate/backup/check/restart and failed deployment restores both configuration and persistent state.
 
+## VLESS latency sidecar
+
+Latency proxy settings accept both `socks5://` and VLESS TCP/xHTTP/gRPC REALITY links. VLESS uses an isolated Xray sidecar at `/etc/sota-xray-latency/config.json` with one authenticated loopback SOCKS listener on `127.0.0.1:13080`, UDP disabled, one VLESS outbound, and no freedom/TUN/URLTest/Observatory or public listener. The official probe algorithm remains unchanged: 600 ms per connect, ports 443/80, strict early result below 50 ms, median of up to three attempts, and four proxy workers. Schema2 secrets retain VLESS data and separately generated local SOCKS credentials with mode `0600`; those credentials are unrelated to the VLESS UUID and are reused on restart. Sidecar start/restart occurs only after static validation, atomic install/read-back, and service verification. Unchanged configs are not restarted. Direct/fallback stops the sidecar, and clear removes secret/config. Preflight sidecar failure permits one immediate direct pass; midpass circuit falls back only on a later schedule with no automatic proxy return. All-target-ambiguous failures do not commit cache or trigger auto/quarantine. `proxy.scheme` and sanitized sidecar state are visible in settings/status without host or credentials. `deploy/sota-xray-latency.service` runs as `sotalatency` with `Restart=no`; install.sh creates the user, binary, private directories, and unit but does not enable or start it.
+
 ## Official device local proxy binding
 
 `device.bind_proxy` binds provisioned official Docker devices to managed groups using host-network Local proxies on `127.0.0.1`: group-1=2081, group-2=2082, group-3=2083, group-4=2080, group-5=2084. Other ports are rejected. It requires separate `devices/<device_id>/metadata.json` with only `device_id` and `provisioned:true`, never reads or exposes HWID, and changes only that group's managed SOCKS outbound through the static-tested official Xray template API and sets `sockopt.domainStrategy="UseIPv4"` for the official Local proxy while preserving other sockopt fields. Actual inbound routing rules, other groups, clients, keypairs, and ports are preserved. The root-only `helper/device-proxies.json` schema2 manifest contains a list of independent bindings with device/group/country and public proxy endpoint only; legacy singular group-4 manifests remain readable without duplication. Bound groups use `auto_select=false` and `manual_override=true`; manual helper selection returns `conflict`, while auto enable/update/generation/custom paths preserve the external route. Status/catalog expose `device_binding` as a list of bindings with device ID, group, country, and loopback proxy endpoint. Unbind is not implemented.
@@ -276,7 +280,7 @@ systemctl daemon-reload
 systemctl reset-failed x-ui
 ```
 
-These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.4 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
+These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.5 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
 
 ## Five-device Docker fleet (group-1 through group-5)
 
@@ -317,4 +321,4 @@ Not covered by CI: a public browser's trust flow, real upstream VPN connectivity
 
 ## Release packaging
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.4 version default is preparation only and does not itself create a tag or release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.5 version default is preparation only and does not itself create a tag or release.

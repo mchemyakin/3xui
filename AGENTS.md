@@ -33,6 +33,7 @@
 - Явно разрешен cached auto failover после scheduled/manual latency pass: использовать только уже записанный cache, без новых probes, URLTest, Observatory или daemon/API checks. Переключение выполнять с cooldown, защитой от flapping/return, backup, статической проверкой candidate и атомарным восстановлением прежнего config при ошибке. Auto не запускает отдельных health-check и не меняет маршруты ради измерения.
 - Cached quarantine применяется по тем же node-level streaks после cache commit: два bad отключают node, два good возвращают, промежуточные значения не меняют состояние. Нельзя отключать последний available node или оставлять selected без fail-safe degraded route. Recovery не отменяет no-auto-return. Quarantine не требует дополнительных probes и не разрешает ручное включение в обход состояния.
 - Custom VLESS upstreams используют тот же cached latency/auto/quarantine без дополнительных probes. Их runtime переключается через static-checked Xray sidecar/template с backup и recovery, не через несовместимый custom sing-box VLESS и не через URLTest/Observatory.
+- VLESS latency выполняется через изолированный Xray sidecar `sotalatency` с authenticated loopback SOCKS 127.0.0.1:13080, schema2 secret 0600 и максимум 4 workers. Статический test/atomic install/read-back обязатели до start/restart; unchanged config не перезапускается, public listeners/TUN/freedom/URLTest/Observatory запрещены. Unit не запускается при установке; direct/fallback stop, clear удаляет secret/config.
 
 ## 4. Устройства и идентификаторы
 
