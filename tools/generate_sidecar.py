@@ -1,34 +1,32 @@
-import asyncio
-import io
-import json
 import os
-import zipfile
+import shutil
 from pathlib import Path
 
-from app.archive import build_archive
-from app.device import load_or_create_device_id
-from app.exporter import export_subscription
+from sota_3xui_gateway.cli import main as gateway_cli
 
 
-async def main():
-    access_key = os.environ["SOTA_ACCESS_KEY"]
-    device_id = load_or_create_device_id(Path("/var/lib/sota-export-web"))
-    result = await export_subscription(access_key, device_id)
-    archive = build_archive(result)
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        outputs = {
-            "sing-box-gateway.json": (Path("/etc/sota-sing-box/gateway.json"), 0o640, "sotagateway"),
-            "3x-ui-gateway.json": (Path("/root/sotareverse/analysis/3x-ui-gateway.json"), 0o600, None),
-        }
-        for name, (path, mode, group) in outputs.items():
-            content = bundle.read(name)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
-            os.chmod(path, mode)
-            if group:
-                import pwd
-                os.chown(path, 0, pwd.getpwnam(group).pw_gid)
-    print(json.dumps({"gateways": len(result.records), "errors": len(result.errors)}))
+def _set_sidecar_permissions(output_dir: Path) -> None:
+    gateway = output_dir / "sing-box-gateway.json"
+    shutil.chown(output_dir, user="root", group="sotagateway")
+    os.chmod(output_dir, 0o750)
+    shutil.chown(gateway, user="root", group="sotagateway")
+    os.chmod(gateway, 0o640)
 
 
-asyncio.run(main())
+def main() -> int:
+    output_dir = Path("/etc/sota-sing-box")
+    result = gateway_cli([
+        "generate",
+        "--state-root",
+        str(Path("/var/lib/sota-3xui-gateway")),
+        "--output-dir",
+        str(output_dir),
+    ])
+    if result != 0:
+        return result
+    _set_sidecar_permissions(output_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

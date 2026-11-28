@@ -7,7 +7,7 @@
 - Не выполнять реальные запросы к Sota для обычной разработки, unit-тестов, изменения UI, форматов JSON или документации.
 - Для тестов использовать только фиктивные UUID, пароли, ключи и MockTransport.
 - По возможности использовать последний успешный экспорт как кэш. Не скачивать заново весь список ради изменения одного поля или файла.
-- Не запускать периодические, автоматические или фоновые полные сканирования.
+- Не запускать периодические, автоматические или фоновые полные сканирования, кроме явно одобренного владельцем latency scheduler с ограничениями из раздела 3.
 - Полный экспорт всех узлов выполнять только по явному действию пользователя, а не для проверки очередного изменения программы.
 - Не опрашивать все серверы для smoke-теста. Использовать один заранее выбранный узел и минимальное число соединений.
 
@@ -28,6 +28,11 @@
 - Если пользователь явно запросил фоновый Auto, проверять минимальный набор из не более чем 3 заранее выбранных узлов, с интервалом не менее 30 минут и без лавины стартовых проверок.
 - При ошибках, блокировке или истечении подписки остановить sidecar/health-check и не перезапускать его автоматически в цикле.
 - Auto должен предпочитать кэшированные сведения о работоспособности, а не постоянные активные измерения.
+- Явно одобренный владельцем latency scheduler может выполнять один полный TCP-connect pass в случайные 1–3 часа с concurrency 16 по сохраненным gateway addresses. Он не запускается сразу при старте, не имеет overlapping jobs, пропускает активный VPN, останавливается при явной блокировке provider и не использует application payload, TLS, HTTP, ICMP, daemon RPC, свежую подписку или изменения маршрутов. Это исключение не разрешает другие периодические проверки.
+- Владелец может задать независимые direct/proxy random intervals: direct от 5 минут, proxy от 60 секунд, оба до 7 дней. Неактивный interval не переносит current run; route switch использует диапазон нового route. Сохранение settings не запускает pass. Proxy допускает только no-auth/username-password TCP CONNECT с общим 600ms deadline и максимум 4 workers (direct остаётся 16), чтобы не перегружать proxy. Infrastructure errors размечаются только sanitized stages `proxy_connect`, `proxy_auth`, `proxy_protocol`, `proxy_timeout`, без host/credentials. При preflight proxy error разрешен ровно один immediate direct pass; при midpass circuit error direct выполняется только со следующего schedule, без duplicate pass. Автоматического return к proxy нет; re-enable только явный пользовательский. High latency не является fallback reason, VPN/block запрещают fallback pass. Credentials сохраняются отдельно root-only, metrics разных route profiles не смешиваются. Разрешение proxy pass каждые 60 секунд не является гарантией отсутствия bans.
+- Явно разрешен cached auto failover после scheduled/manual latency pass: использовать только уже записанный cache, без новых probes, URLTest, Observatory или daemon/API checks. Переключение выполнять с cooldown, защитой от flapping/return, backup, статической проверкой candidate и атомарным восстановлением прежнего config при ошибке. Auto не запускает отдельных health-check и не меняет маршруты ради измерения.
+- Cached quarantine применяется по тем же node-level streaks после cache commit: два bad отключают node, два good возвращают, промежуточные значения не меняют состояние. Нельзя отключать последний available node или оставлять selected без fail-safe degraded route. Recovery не отменяет no-auto-return. Quarantine не требует дополнительных probes и не разрешает ручное включение в обход состояния.
+- Custom VLESS upstreams используют тот же cached latency/auto/quarantine без дополнительных probes. Их runtime переключается через static-checked Xray sidecar/template с backup и recovery, не через несовместимый custom sing-box VLESS и не через URLTest/Observatory.
 
 ## 4. Устройства и идентификаторы
 
@@ -58,8 +63,13 @@
 
 - Не менять существующие панели, firewall, маршруты, Docker-проекты и VPN-службы без прямой необходимости и понятного плана отката.
 - Новые службы запускать под отдельным непривилегированным пользователем, с loopback-only внутренними портами и hardened systemd unit.
+- Dynamic Xray routing синхронизировать по фактическим `inbound.tag` через official template update с backup/static test/read-back. Правило managed outbound должно предшествовать unmanaged catch-all; не менять other rules/clients и не использовать direct fallback вместо отсутствующего managed rule.
+- Официальный device Local proxy привязывать только к provisioned metadata без HWID: fixed loopback 127.0.0.1 и fleet map group-1=2081/group-2=2082/group-3=2083/group-4=2080/group-5=2084 с `sockopt.domainStrategy=UseIPv4`, backup/static test/read-back и root-only manifest. Bound group сохраняет external route, manual override и auto disabled; helper selection/auto/import не должны перезаписывать её route.
 - Не оставлять публичную панель или подписку без HTTPS и сильной авторизации.
 - Не перезапускать production-службы ради теста, если можно проверить конфигурацию без запуска.
+- Удаление legacy core clients выполнять только явным `client.remove_legacy_core`: backup, exact client-only official API delete, verify и persistent tombstones. Не удалять inbounds, keypairs или additional clients, не пересоздавать removed clients и не делать blind retry при неоднозначной ошибке.
+- Перенос additional client между groups выполнять только с identity preflight, backup, сохранением UUID/subId, target-first attach/verify через `panel/api/clients/{email}/attach`, затем detach source IDs через `panel/api/clients/{email}/detach`; `clients/del` и `inbounds/update` для переноса не использовать.
+- Multi-group attachments синхронизировать read-only через `client.sync_additional_attachments`: backup, exact UUID/subId/group verification и persistent `group_ids` с primary `group_id`. Не делать attach/detach/add/delete/update для уже выполненного официального attachment и не менять subId/subscription document. Не менять keypairs/routes/other clients; persistent group/subscription state обновлять после проверки ровно одного target occurrence, без blind retry.
 - При явном «стоп» прекратить работу агентов и не продолжать фоновые операции.
 
 ## 8. Проверка изменений

@@ -1,0 +1,48 @@
+[Unit]
+Description=Root backend for the Sota 3x-ui admin panel
+Requires=sota-3xui-helper.socket
+After=sota-3xui-helper.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+Environment=SOTA_HELPER_LATENCY_ENABLED=1
+Environment=SOTA_HELPER_LATENCY_DEFAULT_ENABLED=0
+ExecStartPre=/bin/chown root:control /run/sota-3xui-helper
+ExecStart=/opt/sota-3xui-gateway/.venv/bin/python -m sota_3xui_gateway.helper_server
+Restart=no
+TimeoutStopSec=30
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+AmbientCapabilities=
+ReadOnlyPaths=/etc/x-ui /usr/local/x-ui /opt/sota-3xui-gateway /opt/sota-sing-box /opt/sota-xray-custom
+ReadWritePaths=/var/lib/sota-3xui-gateway /etc/sota-sing-box /etc/sota-xray-custom /run/sota-3xui-helper
+MemoryMax=1G
+TasksMax=64
+LimitNOFILE=4096
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sota-3xui-helper
+
+[Install]
+WantedBy=multi-user.target

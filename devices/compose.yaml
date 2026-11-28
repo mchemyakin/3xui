@@ -1,0 +1,49 @@
+name: "${SOTA_DEVICE_COMPOSE_PROJECT:-sota-device-group-4}"
+
+services:
+  sota-connect:
+    image: "${SOTA_DEVICE_IMAGE:-sota-connect-device:1.8.11}"
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: never
+    container_name: "sota-device-${SOTA_DEVICE_ID:-group-4}"
+    user: "10001:10001"
+    network_mode: host
+    restart: "no"
+    privileged: false
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    devices: []
+    read_only: true
+    cpus: 0.50
+    mem_limit: 512m
+    pids_limit: 256
+    shm_size: 64m
+    stop_grace_period: 20s
+    environment:
+      HOME: /home/sota
+      XDG_CONFIG_HOME: /home/sota/.config
+      XDG_DATA_HOME: /home/sota/.local/share
+      XDG_CACHE_HOME: /home/sota/.cache
+      DISPLAY: "${SOTA_DEVICE_DISPLAY:-:99}"
+      GDK_BACKEND: x11
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      SOTA_DEVICE_SCREEN: 1280x800x24
+      SOTA_DEVICE_ID: "${SOTA_DEVICE_ID:-group-4}"
+      SOTA_DEVICE_PROXY_PORT: "${SOTA_DEVICE_PROXY_PORT:-2080}"
+    volumes:
+      - "/opt/sota-device-pilot/entrypoint.sh:/usr/local/bin/sota-device-entrypoint:ro"
+      - "${SOTA_DEVICE_STATE_ROOT:-/var/lib/sota-devices}/${SOTA_DEVICE_ID:-group-4}/home:/home/sota:rw"
+      - "${SOTA_DEVICE_STATE_ROOT:-/var/lib/sota-devices}/${SOTA_DEVICE_ID:-group-4}/sota-connect:/var/lib/sota-connect:rw"
+      - "${SOTA_DEVICE_STATE_ROOT:-/var/lib/sota-devices}/${SOTA_DEVICE_ID:-group-4}/machine-id:/etc/machine-id:ro"
+    tmpfs:
+      - /run:rw,noexec,nosuid,nodev,size=16m,mode=1777
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

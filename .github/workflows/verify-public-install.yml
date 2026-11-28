@@ -11,13 +11,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download installer exactly as a user
-        run: wget -O /tmp/install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.3/install.sh
+        run: wget -O /tmp/install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.4/install.sh
       - name: Install on clean Ubuntu without VPN traffic
         run: sudo env XUI_SERVER_IP=127.0.0.1 XUI_ALLOW_NON_PUBLIC_IP=1 bash /tmp/install_3xui.sh
-      - name: Verify installed panel and converter
+      - name: Verify official panel, helper, and Sota Control
         run: |
           set -euo pipefail
           systemctl is-active x-ui.service
+          systemctl is-active sota-3xui-helper.socket
+          systemctl is-active sota-3xui-helper.service
+          systemctl is-active sota-export-web.service
           sota-3xui-convert --help >/dev/null
+          /opt/sota-sing-box/sing-box version | grep -q 'sing-box version 1.12.12'
           sudo test -s /etc/x-ui/install-result.env
+          sudo test -s /etc/sota-export-web/install-result.env
           sudo stat -c '%a' /etc/x-ui/install-result.env | grep -qx '600'
+          sudo stat -c '%a' /etc/sota-export-web/install-result.env | grep -qx '600'
+          sudo stat -c '%U:%G:%a' /run/sota-3xui-helper/control.sock | grep -qx 'root:control:660'
+          test "$(systemctl is-active sota-sing-box || true)" = inactive
+          test "$(systemctl is-active sota-xray-custom || true)" = inactive

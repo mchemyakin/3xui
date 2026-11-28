@@ -1,0 +1,13 @@
+[Unit]
+Description=Root control socket for the Sota 3x-ui admin helper
+
+[Socket]
+ListenStream=/run/sota-3xui-helper/control.sock
+SocketUser=root
+SocketGroup=control
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

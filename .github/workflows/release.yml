@@ -21,6 +21,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           archive="3xui-${version}-source.tar.gz"
           git archive --format=tar.gz --prefix="3xui-${version}/" -o "$archive" "$GITHUB_REF_NAME"
+          tar -tzf "$archive" "3xui-${version}/sota_export_web/deploy/install_public.sh" >/dev/null
           sha256sum "$archive" > "$archive.sha256"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Source archive and SHA-256 for the pinned 3x-ui installer."
           gh release upload --clobber "$GITHUB_REF_NAME" "$archive" "$archive.sha256"

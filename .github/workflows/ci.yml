@@ -17,8 +17,10 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -e ".[test]"
+      - run: python -m pip install -e "./sota_export_web[test]"
       - run: pytest
-      - run: bash -n install.sh tests/smoke_ubuntu.sh
+      - run: cd sota_export_web && pytest
+      - run: bash -n install.sh tests/smoke_ubuntu.sh sota_export_web/install.sh sota_export_web/deploy/install_public.sh sota_export_web/uninstall.sh
   clean-ubuntu-install:
     runs-on: ubuntu-24.04
     steps:

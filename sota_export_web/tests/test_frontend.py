@@ -1,0 +1,425 @@
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+STATIC = Path(__file__).parents[1] / "app" / "static"
+HTML = (STATIC / "index.html").read_text(encoding="utf-8")
+JS = (STATIC / "app.js").read_text(encoding="utf-8")
+CSS = (STATIC / "styles.css").read_text(encoding="utf-8")
+
+
+class Parser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.resources = []
+        self.scripts = []
+        self.handlers = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name.startswith("on"):
+                self.handlers.append((tag, name))
+            if name in {"src", "href", "poster"}:
+                self.resources.append((tag, name, value or ""))
+        if tag == "script":
+            self.scripts.append(dict(attrs))
+
+
+@pytest.mark.parametrize(
+    ("route", "renderer", "label"),
+    [
+        ("dashboard", "renderDashboard", "Обзор"),
+        ("groups", "renderGroups", "Группы"),
+        ("custom", "renderCustom", "Custom"),
+        ("latency", "renderLatency", "Замеры"),
+        ("backups", "renderBackups", "Копии"),
+        ("settings", "renderSettings", "Настройки"),
+    ],
+)
+def test_final_navigation_routes(route, renderer, label):
+    assert f'href="#/{route}"' in HTML
+    assert HTML.count(f'data-route="{route}"') == 2
+    assert f"{route}: {renderer}" in JS
+    assert f"function {renderer}" in JS
+    assert label in HTML
+
+
+def test_removed_views_and_unknown_route_fallbacks():
+    assert "#/upstream" not in HTML
+    for removed in (
+        "renderUpstream",
+        "renderClients",
+        "renderSubscriptions",
+        "/api/admin/clients",
+        "/api/admin/subscriptions",
+        "revealedSubscription",
+        "navigator.clipboard",
+        "innerHTML",
+        "localStorage",
+        "sessionStorage",
+    ):
+        assert removed not in JS
+    assert 'if (route === "upstream") return "groups";' in JS
+    assert 'return Object.hasOwn(routeMeta, route) ? route : "dashboard"' in JS
+    assert "poland" not in (HTML + JS).lower()
+    assert "secret" not in (HTML + JS).lower()
+
+
+def test_only_local_module_no_inline_handlers_or_external_assets():
+    parser = Parser()
+    parser.feed(HTML)
+    assert parser.scripts == [{"type": "module", "src": "/static/app.js"}]
+    assert not parser.handlers
+    for tag, attribute, value in parser.resources:
+        assert not re.match(r"^(?:[a-z]+:)?//", value), (tag, attribute, value)
+        assert value.startswith(("/", "#"))
+    assert "@import" not in CSS
+    assert "url(" not in CSS
+    assert "https://" not in HTML + JS + CSS
+    assert "http://" not in JS.replace("http://www.w3.org/2000/svg", "")
+
+
+def test_csrf_json_operation_ids_and_secret_safe_one_time_paths():
+    assert len(re.findall(r"\bfetch\s*\(", JS)) == 2
+    assert 'fetch("/api/session", { credentials: "same-origin" })' in JS
+    assert 'headers["Content-Type"] = "application/json"' in JS
+    assert 'headers["X-CSRF-Token"] = state.csrfToken' in JS
+    assert "body: mutating ? JSON.stringify(requestBody) : undefined" in JS
+    assert "const operationIds = new Map()" in JS
+    assert "operationIds.set(operationKey, crypto.randomUUID())" in JS
+    assert 'oneTimeOperationPaths = new Set(["/api/admin/latency/settings", "/api/admin/custom"])' in JS
+    assert "requestBody = { ...requestBody, operation_id: crypto.randomUUID() }" in JS
+    assert "if (operationKey) operationIds.delete(operationKey)" in JS
+
+
+def test_only_explicit_export_job_has_polling_timer():
+    timers = re.findall(r"(?:window\.)?setTimeout\s*\((.*?)\)", JS)
+    assert timers == ["pollExportJob, 1200"]
+    assert "setInterval" not in JS
+    assert "window.clearTimeout(state.exportTimer)" in JS
+    assert 'currentRoute() !== "groups"' in JS
+    assert "activeExportJob()" in JS
+    assert "requestAnimationFrame" not in JS
+
+
+def test_dashboard_compact_system_summary_without_backups_or_server_catalog():
+    source = JS[JS.index("async function renderDashboard"):JS.index("function serverDisplayName")]
+    assert 'api("/api/admin/dashboard")' in source
+    assert 'api("/api/admin/upstream")' not in source
+    assert 'api("/api/admin/latency")' not in source
+    assert "loadLatencyServers" not in source
+    assert "Серверы и задержки" not in source
+    assert "Резервные копии" not in source
+    assert "status.backups" not in source
+    assert "dashboard-summary" in source
+    assert "generation-hero" in source
+    assert "Previous generation:" in source
+    assert '"x-ui": "3x-ui"' in source
+    assert '"sota-sing-box": "sing-box"' in source
+    assert "service-list" in source
+
+
+def test_groups_unified_catalog_export_and_generations():
+    page = JS[JS.index("function renderGroupsPage"):JS.index("function updateCustomState")]
+    assert "renderGenerationControls(catalog, generation, active)" in page
+    assert "renderActiveGroups(payload, generation)" in page
+    assert "renderReadOnlyGeneration(generation)" in page
+    assert "renderExportPanel()" in page
+    loader = JS[JS.index("async function renderGroups"):JS.index("function customIsAssigned")]
+    assert 'catalog = await api("/api/admin/upstream")' in loader
+    assert 'payload = await api("/api/admin/groups")' in loader
+    assert 'customPayload = await api("/api/admin/custom")' in loader
+    controls = JS[JS.index("function renderGenerationControls"):JS.index("function groupNodeIds")]
+    assert 'api("/api/admin/upstream/apply"' in controls
+    assert 'api("/api/admin/upstream/rollback"' in controls
+    assert "showConfirm" in controls
+    export = JS[JS.index("function exportStatusContent"):JS.index("function selectedForGeneration")]
+    assert 'status === "completed"' in export
+    assert 'api("/api/admin/upstream/import"' in export
+    assert "job_id: job.id" in export
+    assert 'api("/api/scans"' in export
+
+
+def test_groups_create_edit_assignment_auto_and_mixed_nodes():
+    assert "function openCreateGroupDialog" in JS
+    assert "function openEditGroupDialog" in JS
+    assert "node_ids: groupNodeIds(group)" in JS
+    assert "auto_select: group.auto_select === true" in JS
+    assert "expected_active_id: expectedActiveId" in JS
+    assert "Переместить в группу" in JS
+    assert "Unassigned pool" in JS
+    assert "function autoToggle" in JS
+    assert "auto.bad_streak" in JS
+    assert "auto.last_switch_at" in JS
+    assert "2 bad passes: >= 400 ms" in JS
+    assert "candidate <= 250 ms" in JS
+    assert ">= 150 ms" in JS
+    assert "cooldown 6 часов" in JS
+    assert "без auto return" in JS
+    assert "Пустой inbound" in JS
+    assert "mixed checkbox assignment" in JS
+
+
+def test_direct_default_selection_payload_pending_and_active_only():
+    source = JS[JS.index("async function selectGroupDefault"):JS.index("function renderGenerationControls")]
+    assert "showConfirm" not in source
+    assert "handleMutationError" not in source
+    assert 'api("/api/admin/upstream/selection"' in source
+    assert "group_id: group.group_id" in source
+    assert "country_id: country.country_id" in source
+    assert "node_id: server.node_id" in source
+    assert "expected_active_id: expectedActiveId" in source
+    assert "await renderRoute()" in source
+    assert "setDefaultSelectionPending(button)" in source
+    assert "setTimeout" not in source
+    rows = JS[JS.index("function assignmentNode"):JS.index("function renderReadOnlyGeneration")]
+    assert "options.directSelection && group && options.generation" in rows
+    assert 'choose.setAttribute("aria-pressed", String(selected))' in rows
+    assert 'choose.dataset.defaultSelection = group.group_id' in rows
+    assert "readOnly: true" in JS
+    assert "transportBadge(server)" in rows
+
+
+def test_quarantine_badges_reason_streak_and_selection_guard():
+    assert "server.enabled === false" in JS
+    assert 'status === "disabled"' in JS
+    assert 'status === "degraded"' in JS
+    assert "server.bad_streak" in JS
+    assert "server.good_streak" in JS
+    assert "server.disabled_since" in JS
+    assert "server.last_change_reason" in JS
+    assert "2 плохих замера" in JS
+    assert "вернётся после 2 хороших замеров <=250ms" in JS
+    assert "2 bad >=400 ms/error отключают" in JS
+    assert "2 good <=250 ms возвращают" in JS
+    assert "последний node не отключается" in JS
+    assert 'selected ? "Проблемный, резервный маршрут" : "Degraded"' in JS
+    assert "if (quarantineState(server).quarantined || state.selectionPending) return;" in JS
+    assert 'button.dataset.selectionDisabled === "true"' in JS
+
+
+def test_custom_dedicated_page_refreshes_list_and_group_catalog():
+    page = JS[JS.index("async function renderCustom"):JS.index("function renderLatencyPanel")]
+    assert 'customPayload = await api("/api/admin/custom")' in page
+    assert 'payload = await api("/api/admin/groups")' in page
+    assert "renderCustomUpstreams(state.customUpstreams, payload)" in page
+    groups = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    assert "renderCustomUpstreams" not in groups
+    assert "customImportForm" not in groups
+    assert "assignmentNode(server, country" in groups
+    assert JS.count('id: "custom-vless-link"') == 1
+    assert JS.count('id: "custom-display-name"') == 1
+
+
+def test_custom_import_secret_clearing_and_payload():
+    source = JS[JS.index("function customImportForm"):JS.index("function renderCustomUpstreams")]
+    assert 'dom("textarea"' in source
+    assert 'type: "password"' not in source
+    assert 'autocomplete: "off"' in source
+    assert "const body = { vless: value }" in source
+    assert "if (name) body.display_name = name" in source
+    assert 'api("/api/admin/custom", { method: "POST", body })' in source
+    assert 'vless.value = ""' in source
+    assert 'displayName.value = ""' in source
+    assert "await renderRoute()" in source
+    assert "Runtime: Xray, не sing-box" in source
+    assert "console." not in source
+    assert "localStorage" not in source
+    assert "sessionStorage" not in source
+
+
+def test_custom_transport_address_edit_delete_and_no_connection_secrets():
+    listing = JS[JS.index("function renderCustomUpstreams"):JS.index("async function renderCustom")]
+    assert 'tcp: "TCP", xhttp: "xHTTP", grpc: "gRPC"' in JS
+    assert "node.display_name" in listing
+    assert "node.country_id" in listing
+    assert 'typeof node.address === "string" ? node.address : ""' in listing
+    assert 'className: "custom-node-address code"' in listing
+    assert "transportBadge(node)" in listing
+    assert "latencyBadge(node)" in listing
+    assert "quarantineBadges(node, false)" in listing
+    assert "customIsAssigned(node.node_id, payload)" in listing
+    assert 'makeBadge(assigned ? "Assigned" : "Unassigned"' in listing
+    assert "if (assigned)" in listing
+    edit = JS[JS.index("function openCustomEditDialog"):JS.index("async function deleteCustomUpstream")]
+    assert 'method: "PATCH"' in edit
+    assert "display_name: displayName" in edit
+    assert "country_id: countryId" in edit
+    delete = JS[JS.index("async function deleteCustomUpstream"):JS.index("function customImportForm")]
+    assert 'method: "DELETE"' in delete
+    assert "typedConfirmation: node.display_name || node.node_id" in delete
+    assert "customIsAssigned(node.node_id)" in delete
+    assert "Custom upstream назначен группе" in JS
+    for forbidden in ("node.host", "node.uuid", "node.pbk", "node.sid", "node.vless", "node.port"):
+        assert forbidden not in JS
+
+
+def test_latency_status_manual_refresh_and_fallback_refresh():
+    source = JS[JS.index("function renderLatencyPanel"):JS.index("async function loadLatencyStatus")]
+    for field in ("last_run_at", "last_run_status", "next_run_at", "in_progress", "generation_count", "node_count", "last_success_count", "active_target_count"):
+        assert field in source
+    assert "Обновить задержки" in source
+    assert "один полный TCP pass" in source
+    assert "90 секунд" in source
+    assert 'api("/api/admin/latency/refresh"' in source
+    assert "result.fallback_from_proxy === true" in source
+    assert 'state.latencySettingsCache = await api("/api/admin/latency/settings")' in source
+    assert "Settings и catalog обновлены" in source
+    assert "await renderRoute()" in source
+    assert "setTimeout" not in source
+
+
+def test_latency_independent_intervals_conversion_bounds_and_no_legacy_payload():
+    assert "function secondsToLatencyField" in JS
+    assert "value % 3600 === 0" in JS
+    assert 'unit: "hours"' in JS
+    assert 'unit: "minutes"' in JS
+    assert 'unit === "hours" ? 3600 : 60' in JS
+    source = JS[JS.index("function renderLatencySettingsForm"):JS.index("async function loadLatencySettings")]
+    for field in ("direct_interval_min_seconds", "direct_interval_max_seconds", "proxy_interval_min_seconds", "proxy_interval_max_seconds"):
+        assert f"settings.{field}" in source
+    assert "validRange([directIntervalMin, directIntervalMax], 300)" in source
+    assert "validRange([proxyIntervalMin, proxyIntervalMax], 60)" in source
+    assert "value <= 604800" in source
+    assert "direct_interval_min_seconds: directIntervalMin" in source
+    assert "proxy_interval_max_seconds: proxyIntervalMax" in source
+    assert not re.search(r"(?<![A-Za-z_])interval_(?:min|max)_seconds", source)
+    assert "Равные и reversed значения допускаются" in source
+    assert "enabled: scheduler.checked" in source
+
+
+def test_latency_proxy_secret_clear_validation_and_clear_proxy():
+    source = JS[JS.index("function renderLatencySettingsForm"):JS.index("async function loadLatencySettings")]
+    assert 'type: "password"' in source
+    assert 'placeholder: "socks5://[user:pass@]host:port"' in source
+    assert 'autocomplete: "off"' in source
+    assert "if (proxyUrl && clearProxy.checked)" in source
+    assert "clear_proxy: clearProxy.checked" in source
+    assert "if (proxyUrl) body.proxy_url = proxyUrl" in source
+    assert 'proxyInput.value = ""' in source
+    assert "clearProxy.checked = false" in source
+    assert "renderLatencySettingsForm(region, result)" in source
+    assert "settings.proxy_url" not in source
+    assert "console." not in source
+
+
+def test_manual_route_switch_and_fallback_badges():
+    route = JS[JS.index("async function updateLatencyRouteMode"):JS.index("function renderLatencySettingsForm")]
+    assert "showConfirm" in route
+    assert "withPending(button" in route
+    assert "body: { route_mode: routeMode }" in route
+    assert "body.proxy_url" not in route
+    assert "clear_proxy:" not in route
+    assert "setTimeout" not in route
+    assert 'updateLatencyRouteMode(region, "proxy", reenable)' in JS
+    assert 'updateLatencyRouteMode(region, "direct", direct)' in JS
+    assert "Снова использовать SOCKS5" in JS
+    assert "Использовать Direct" in JS
+    assert 'makeBadge("Direct (после сбоя SOCKS5)", "warning", "alert")' in JS
+    assert "SOCKS5 недоступен, включён Direct" in JS
+    assert 'code === "proxy_preflight_failed"' in JS
+    assert 'code === "proxy_circuit_failed"' in JS
+    assert "Preflight fail: один direct pass" in JS
+    assert "midpass/circuit: следующий run direct" in JS
+    assert "Auto return нет" in JS
+    assert "high latency не вызывает fallback" in JS
+    assert "Metrics direct/proxy раздельны" in JS
+
+
+def test_latency_full_read_only_catalog_search_counts_and_compact_chips():
+    source = JS[JS.index("function flattenLatencyServers"):JS.index("function activeExportJob")]
+    assert 'catalog = await api("/api/admin/upstream")' in source
+    assert "generation.unassigned" in source
+    assert "read-only" in source
+    assert "без pagination" in source
+    assert "quarantineLegend()" in source
+    assert 'id: "latency-server-search", type: "search"' in source
+    assert 'id: "latency-group-filter"' in source
+    assert "rows.filter((item)" in source
+    assert "count.textContent = `${formatNumber(filtered.length)} из ${formatNumber(rows.length)}`" in source
+    assert "Каталог серверов недоступен" in source
+    assert "Нет серверов" in source
+    assert "Ничего не найдено" in source
+    assert "latencyServerOverview" in source
+    assert 'attrs: { title: fullTag, "aria-label": fullTag, role: "group" }' in source
+    assert 'typeof server.address === "string" ? server.address : ""' in source
+    assert "dashboard-chip-address" in source
+    assert "server.port" not in source
+    assert "server.uuid" not in source
+    assert "last_tested" not in source
+    assert "server.default" not in source
+    assert "setTimeout" not in source
+    assert "setInterval" not in source
+    assert re.search(r"grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)", CSS)
+    assert re.search(r"flex-wrap:\s*wrap", CSS)
+    compact = CSS[CSS.index(".dashboard-server-grid"):CSS.index(".modal {")]
+    assert "text-overflow" not in compact
+    assert "overflow-x" not in compact
+    assert not re.search(r"font-size:\s*(?:[0-9]|1[01])px", compact)
+    assert re.search(r"font-size:\s*12px", compact)
+    assert re.search(r"overflow-wrap:\s*anywhere", compact)
+
+
+def test_latency_page_owns_status_settings_and_catalog_once():
+    page = JS[JS.index("async function renderLatency(version)"):JS.index("function dataTable")]
+    assert 'id: "latency-panel"' in page
+    assert 'id: "latency-settings-card"' in page
+    assert "await loadLatencyStatus(version)" in page
+    assert "await loadLatencySettings(settingsRegion, version)" in page
+    assert "await loadLatencyServers(version)" in page
+    assert JS.count('id: "latency-panel"') == 1
+    assert JS.count('id: "latency-settings-card"') == 1
+    assert JS.count('id: "latency-servers"') == 1
+    assert JS.count('search.addEventListener("input", renderFiltered)') == 1
+    assert JS.count('groupFilter.addEventListener("change", renderFiltered)') == 1
+
+
+def test_backups_page_list_create_dates_size_and_no_settings_duplicate():
+    page = JS[JS.index("async function renderBackups"):JS.index("async function renderSettings")]
+    assert 'api("/api/admin/backups", { method: "POST", body: {} })' in page
+    assert "await loadBackups(region)" in page
+    assert 'id: "backups-list"' in page
+    listing = JS[JS.index("async function loadBackups"):JS.index("async function renderBackups")]
+    assert "formatDate(backup.created_at)" in listing
+    assert "formatBytes(backup.size_bytes)" in listing
+    assert "backup.backup_id" in listing
+    settings = JS[JS.index("async function renderSettings"):JS.index("const routeRenderers")]
+    assert "loadBackups" not in settings
+    assert "loadLatencySettings" not in settings
+    assert "createBackup" not in settings
+    assert 'id: "settings-backups"' not in settings
+
+
+def test_settings_system_and_only_sing_box_restart():
+    source = JS[JS.index("async function renderSettings"):JS.index("const routeRenderers")]
+    assert "versions.web" in source
+    assert "versions.helper" in source
+    assert "settings.socket_available" in source
+    assert "settings.health_checks === false" in source
+    assert 'service: "sota-sing-box", confirm: true' in source
+    assert "Whitelist: только sing-box" in source
+    assert "showConfirm" in source
+    assert "withPending" in source
+    assert "backups" not in source
+    assert "latency-settings-card" not in source
+
+
+def test_accessibility_responsive_and_pending_basics():
+    assert '<html lang="ru">' in HTML
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in HTML
+    assert 'class="skip-link" href="#main-view"' in HTML
+    assert 'aria-live="polite"' in HTML
+    assert 'aria-label="Разделы панели"' in HTML
+    assert 'aria-labelledby": titleId' in JS
+    assert 'aria-describedby": descriptionId' in JS
+    assert 'dom("dialog"' in JS
+    assert 'dom("label"' in JS
+    assert 'role: "switch"' in JS
+    assert "withPending" in JS
+    assert ":focus-visible" in CSS
+    assert re.search(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", CSS)
+    assert re.search(r"@media\s*\(max-width:\s*680px\)", CSS)
+    assert re.search(r"min-width:\s*360px", CSS)
+    assert re.search(r"grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)", CSS)

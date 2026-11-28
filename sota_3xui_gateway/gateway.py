@@ -1,22 +1,22 @@
+from __future__ import annotations
+
+import copy
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlsplit
 
-AUTO_TAG = "sota-auto"
-AUTO_PORT = 12080
+from .groups import GROUPS, GROUP_BY_ID
+from .sources import NormalizedSnapshot, normalize_snapshot, validate_generation
+
 DIRECT_TAG = "direct"
 DNS_TAG = "direct-dns"
-PROBE_URL = "https://www.gstatic.com/generate_204"
-PROBE_INTERVAL = "10m"
-PROBE_TOLERANCE = 150
-COUNTRY_PORT_MIN = 12100
-COUNTRY_PORT_MAX = 65535
 SOTA_RU_RULE_SET_PATHS = {
     "geoip": "/api/v1/public/storage/rule-sets/ru/geoip.srs",
     "geosite": "/api/v1/public/storage/rule-sets/ru/geosite.srs",
 }
+RU_DIRECT_DOMAIN_SUFFIXES = [".ru", ".рф", ".su"]
 
 _MATCH_FIELDS = (
     "ip_version",
@@ -44,27 +44,10 @@ _MATCH_FIELDS = (
 )
 
 
-def _slug(value: Any) -> str:
-    return re.sub(r"[^a-z0-9._-]+", "-", str(value).lower()).strip("-.") or "country"
-
-
 def _as_list(value: Any) -> list[Any]:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
-
-
-def _is_vless_reality_tcp(outbound: dict[str, Any]) -> bool:
-    if outbound.get("type") != "vless":
-        return False
-    transport = outbound.get("transport") or {}
-    tls = outbound.get("tls") or {}
-    reality = tls.get("reality") or {}
-    return (
-        transport.get("type", "tcp") in {"tcp", "raw"}
-        and bool(tls.get("enabled"))
-        and bool(reality.get("enabled"))
-    )
 
 
 def _match_fields(rule: dict[str, Any]) -> dict[str, Any]:
@@ -109,10 +92,7 @@ def _rule_set_tags(rule: Any) -> set[str]:
     return tags
 
 
-def _remote_rule_set(
-    rule_set: Any,
-    direct_tags: set[str],
-) -> dict[str, Any] | None:
+def _remote_rule_set(rule_set: Any) -> dict[str, Any] | None:
     if not isinstance(rule_set, dict) or rule_set.get("type") != "remote":
         return None
     tag = rule_set.get("tag")
@@ -129,18 +109,19 @@ def _remote_rule_set(
         or parsed.fragment
     ):
         return None
-    cleaned = {"tag": tag, "type": "remote", "url": url}
+    cleaned = {
+        "tag": tag,
+        "type": "remote",
+        "url": url,
+        "http_client": {"detour": DIRECT_TAG},
+    }
     if rule_set.get("format") in {"source", "binary"}:
         cleaned["format"] = rule_set["format"]
-    if isinstance(rule_set.get("update_interval"), str):
-        cleaned["update_interval"] = rule_set["update_interval"]
-    if "download_detour" in rule_set:
-        cleaned["http_client"] = {"detour": AUTO_TAG}
     return cleaned
 
 
 def _direct_routing(
-    sources: list[dict[str, Any]],
+    sources: Iterable[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     rules: dict[str, dict[str, Any]] = {}
     source_rule_identities = set()
@@ -156,7 +137,7 @@ def _direct_routing(
                 direct_tags.add(outbound.get("tag"))
         available_rule_sets = {}
         for rule_set in route.get("rule_set") or []:
-            cleaned_rule_set = _remote_rule_set(rule_set, direct_tags)
+            cleaned_rule_set = _remote_rule_set(rule_set)
             if cleaned_rule_set is not None:
                 available_rule_sets[cleaned_rule_set["tag"]] = cleaned_rule_set
         for tag, rule_set in available_rule_sets.items():
@@ -195,136 +176,145 @@ def _direct_routing(
     generated_rule_identities -= source_rule_identities
     ordered_rules = [rules[key] for key in sorted(rules)]
     metadata = {
-        "enabled": bool(ordered_rules),
+        "enabled": True,
         "source_rules": len(source_rule_identities),
         "generated_rules": len(generated_rule_identities),
         "skipped_unsupported_rules": skipped_rules,
         "remote_rule_sets": sorted(rule_sets),
+        "domain_suffixes": RU_DIRECT_DOMAIN_SUFFIXES,
         "private_destinations_direct": True,
         "dns": "local system resolver",
+        "rkn_upstream": False,
     }
     return ordered_rules, [rule_sets[tag] for tag in sorted(rule_sets)], metadata
 
 
-def _country_port(identity: str, used_ports: set[int]) -> int:
-    digest = hashlib.sha256(f"sota-gateway-port|{identity}".encode("utf-8")).hexdigest()
-    port_range = COUNTRY_PORT_MAX - COUNTRY_PORT_MIN + 1
-    port = COUNTRY_PORT_MIN + int(digest, 16) % port_range
-    while port in used_ports:
-        port = COUNTRY_PORT_MIN + (port - COUNTRY_PORT_MIN + 1) % port_range
-    return port
+def country_selector_tag(group_id: str, country_id: str) -> str:
+    if group_id not in GROUP_BY_ID:
+        raise ValueError("Unknown group_id")
+    if not re.fullmatch(r"[A-Z]{2}", country_id):
+        raise ValueError("Invalid country_id")
+    return f"sota-{group_id}-{country_id.lower()}"
 
 
-def _country_groups(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    countries = {}
-    for source in sources:
-        record = source["record"]
-        selected = [
-            outbound["tag"]
-            for outbound in source["outbounds"]
-            if _is_vless_reality_tcp(outbound)
-        ]
-        if not selected:
-            continue
-        identity = json.dumps(
-            [record.get("country_id"), record.get("shortname"), record.get("country")],
-            ensure_ascii=False,
+def _normalized_generation(
+    snapshots: Iterable[NormalizedSnapshot],
+) -> tuple[NormalizedSnapshot, ...]:
+    supplied = tuple(snapshots)
+    by_group = {}
+    for snapshot in supplied:
+        if not isinstance(snapshot, NormalizedSnapshot):
+            raise ValueError("Gateway requires five NormalizedSnapshot instances")
+        if snapshot.group_id in by_group:
+            raise ValueError("Gateway generation contains duplicate group snapshots")
+        by_group[snapshot.group_id] = snapshot
+    if set(by_group) != set(GROUP_BY_ID) or len(supplied) != len(GROUPS):
+        raise ValueError("Gateway requires exactly one snapshot for every device group")
+    normalized = tuple(
+        normalize_snapshot(
+            group_id=group.group_id,
+            provider=by_group[group.group_id].provider,
+            revision=by_group[group.group_id].revision,
+            countries=[
+                country.to_dict()
+                for country in by_group[group.group_id].countries
+            ],
         )
-        group = countries.setdefault(
-            identity,
-            {
-                "identity": identity,
-                "country_id": record.get("country_id"),
-                "country": record.get("country"),
-                "shortname": record.get("shortname"),
-                "outbounds": set(),
-            },
-        )
-        group["outbounds"].update(selected)
-
-    listeners = []
-    used_ports = {AUTO_PORT}
-    used_choices = {"AUTO"}
-    for identity in sorted(countries):
-        group = countries[identity]
-        digest = hashlib.sha256(f"sota-gateway-country|{identity}".encode("utf-8")).hexdigest()
-        slug = _slug(group["shortname"] or group["country"] or group["country_id"])
-        tag = f"sota-{slug}-{digest[:8]}"
-        choice = str(group["shortname"] or f"COUNTRY-{group['country_id']}").upper()
-        if choice in used_choices:
-            choice = f"{choice}-{digest[:4].upper()}"
-        used_choices.add(choice)
-        port = _country_port(identity, used_ports)
-        used_ports.add(port)
-        listeners.append(
-            {
-                "choice": choice,
-                "country_id": group["country_id"],
-                "country": group["country"],
-                "shortname": group["shortname"],
-                "group_tag": tag,
-                "listen": "127.0.0.1",
-                "port": port,
-                "user_inbound_tag": f"{tag}-user",
-                "xray_outbound_tag": f"{tag}-xray",
-                "outbounds": sorted(group["outbounds"]),
-            }
-        )
-    return listeners
-
-
-def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
-    exported_outbounds = [
-        outbound for source in sources for outbound in source["outbounds"]
-    ]
-    exported_tags = [outbound["tag"] for outbound in exported_outbounds]
-    if len(exported_tags) != len(set(exported_tags)):
-        raise ValueError("Gateway requires unique exported outbound tags")
-
-    auto_outbounds = sorted(
-        {
-            outbound["tag"]
-            for outbound in exported_outbounds
-            if _is_vless_reality_tcp(outbound)
-        }
+        for group in GROUPS
     )
-    if not auto_outbounds:
-        raise ValueError("Gateway requires at least one VLESS REALITY TCP outbound")
-
-    auto_listener = {
-        "choice": "AUTO",
-        "country_id": None,
-        "country": None,
-        "shortname": None,
-        "group_tag": AUTO_TAG,
-        "listen": "127.0.0.1",
-        "port": AUTO_PORT,
-        "user_inbound_tag": f"{AUTO_TAG}-user",
-        "xray_outbound_tag": f"{AUTO_TAG}-xray",
-        "outbounds": auto_outbounds,
-    }
-    listeners = [auto_listener, *_country_groups(sources)]
-    group_tags = {listener["group_tag"] for listener in listeners}
-    if (
-        len(group_tags) != len(listeners)
-        or group_tags & set(exported_tags)
-        or DIRECT_TAG in exported_tags
-    ):
-        raise ValueError("Gateway group tags are not unique or conflict with exported tags")
-
-    groups = [
-        {
-            "type": "urltest",
-            "tag": listener["group_tag"],
-            "outbounds": listener["outbounds"],
-            "url": PROBE_URL,
-            "interval": PROBE_INTERVAL,
-            "tolerance": PROBE_TOLERANCE,
-            "idle_timeout": "30m",
-            "interrupt_exist_connections": False,
-        }
-        for listener in listeners
+    tags = [
+        outbound["tag"]
+        for snapshot in normalized
+        for country in snapshot.countries
+        for outbound in country.outbounds
     ]
+    reserved = {DIRECT_TAG, DNS_TAG}
+    reserved.update(group.tag for group in GROUPS)
+    reserved.update(
+        country_selector_tag(group.group_id, country.country_id)
+        for group in GROUPS
+        for country in group.countries
+    )
+    if len(tags) != len(set(tags)) or reserved.intersection(tags):
+        namespaced = []
+        for snapshot in normalized:
+            countries = []
+            for country in snapshot.countries:
+                outbounds = []
+                for outbound in country.outbounds:
+                    replacement = copy.deepcopy(outbound)
+                    digest = hashlib.sha256(outbound["tag"].encode("utf-8")).hexdigest()
+                    replacement["tag"] = (
+                        f"sota-node-{snapshot.group_id}-{country.country_id.lower()}-"
+                        f"{digest[:16]}"
+                    )
+                    outbounds.append(replacement)
+                countries.append({
+                    "country_id": country.country_id,
+                    "outbounds": outbounds,
+                })
+            namespaced.append(
+                normalize_snapshot(
+                    group_id=snapshot.group_id,
+                    provider=snapshot.provider,
+                    revision=snapshot.revision,
+                    countries=countries,
+                )
+            )
+        normalized = tuple(namespaced)
+    return validate_generation(normalized)
+
+
+def build_gateway(
+    snapshots: Iterable[NormalizedSnapshot],
+    *,
+    routing_sources: Iterable[dict[str, Any]] = (),
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    generation = _normalized_generation(snapshots)
+    group_selectors = []
+    country_selectors = []
+    exported_outbounds = []
+    listener_metadata = []
+
+    for group, snapshot in zip(GROUPS, generation, strict=True):
+        country_tags = []
+        country_metadata = []
+        for country_spec, country in zip(group.countries, snapshot.countries, strict=True):
+            tag = country_selector_tag(group.group_id, country_spec.country_id)
+            outbounds = sorted(country.outbounds, key=lambda outbound: outbound["tag"])
+            outbound_tags = [outbound["tag"] for outbound in outbounds]
+            country_selectors.append({
+                "type": "selector",
+                "tag": tag,
+                "outbounds": outbound_tags,
+                "default": outbound_tags[0],
+            })
+            exported_outbounds.extend(copy.deepcopy(outbounds))
+            country_tags.append(tag)
+            country_metadata.append({
+                "country_id": country_spec.country_id,
+                "display_name": country_spec.display_name,
+                "selector_tag": tag,
+            })
+        default = sorted(country_tags)[0]
+        group_selectors.append({
+            "type": "selector",
+            "tag": group.tag,
+            "outbounds": country_tags,
+            "default": default,
+        })
+        listener_metadata.append({
+            "choice": group.group_id.upper().replace("-", "_"),
+            "group_id": group.group_id,
+            "group_tag": group.tag,
+            "listen": group.listen,
+            "port": group.port,
+            "user_inbound_tag": f"{group.tag}-user",
+            "xray_outbound_tag": f"{group.tag}-xray",
+            "default": default,
+            "countries": country_metadata,
+        })
+
     inbounds = [
         {
             "type": "socks",
@@ -332,16 +322,16 @@ def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
             "listen": listener["listen"],
             "listen_port": listener["port"],
         }
-        for listener in listeners
+        for listener in listener_metadata
     ]
-    direct_rules, rule_sets, ru_direct = _direct_routing(sources)
+    direct_rules, rule_sets, ru_direct = _direct_routing(routing_sources)
     selection_rules = [
         {
             "inbound": [inbound["tag"]],
             "action": "route",
             "outbound": listener["group_tag"],
         }
-        for inbound, listener in zip(inbounds, listeners, strict=True)
+        for inbound, listener in zip(inbounds, listener_metadata, strict=True)
     ]
     route_rules = [
         {"action": "sniff"},
@@ -352,6 +342,11 @@ def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
             "outbound": DIRECT_TAG,
         },
         {"ip_is_private": True, "action": "route", "outbound": DIRECT_TAG},
+        {
+            "domain_suffix": RU_DIRECT_DOMAIN_SUFFIXES,
+            "action": "route",
+            "outbound": DIRECT_TAG,
+        },
         *direct_rules,
         *selection_rules,
     ]
@@ -363,49 +358,34 @@ def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
         },
         "inbounds": inbounds,
         "outbounds": [
-            *groups,
+            *group_selectors,
+            *country_selectors,
             *exported_outbounds,
             {"type": "direct", "tag": DIRECT_TAG},
         ],
         "route": {
             "rules": route_rules,
             "rule_set": rule_sets,
-            "final": AUTO_TAG,
+            "final": GROUPS[0].tag,
             "default_domain_resolver": {"server": DNS_TAG},
         },
     }
 
-    ungrouped = [
-        {"tag": outbound["tag"], "type": outbound["type"]}
-        for outbound in exported_outbounds
-        if outbound["tag"] not in auto_outbounds
-    ]
-    public_listeners = [
-        {key: value for key, value in listener.items() if key != "outbounds"}
-        for listener in listeners
-    ]
     integration = {
         "schema_version": 1,
         "sidecar": {
             "config_file": "sing-box-gateway.json",
             "minimum_sing_box_version": "1.12.0",
             "listen": "127.0.0.1",
-            "probe": {
-                "url": PROBE_URL,
-                "interval": PROBE_INTERVAL,
-                "tolerance_ms": PROBE_TOLERANCE,
-            },
+            "health_checks": {"enabled": False, "mode": "manual-selectors-only"},
         },
         "selection": {
             "included": "VLESS REALITY over TCP/raw only",
             "excluded_protocols": ["hysteria2"],
-            "hysteria2_exported_but_ungrouped": sum(
-                outbound["type"] == "hysteria2" for outbound in exported_outbounds
-            ),
-            "hysteria2_note": "Hysteria2 remains available as an outbound but is not in urltest groups because sidecar grouping has not been live-tested.",
-            "ungrouped_outbounds": ungrouped,
+            "hysteria2_exported_but_ungrouped": 0,
+            "ungrouped_outbounds": [],
         },
-        "listeners": public_listeners,
+        "listeners": listener_metadata,
         "ru_direct": ru_direct,
         "xray": {
             "outbounds": [
@@ -422,7 +402,7 @@ def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
                         ]
                     },
                 }
-                for listener in listeners
+                for listener in listener_metadata
             ],
             "routing": {
                 "rules": [
@@ -431,7 +411,7 @@ def build_gateway(sources: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
                         "inboundTag": [listener["user_inbound_tag"]],
                         "outboundTag": listener["xray_outbound_tag"],
                     }
-                    for listener in listeners
+                    for listener in listener_metadata
                 ]
             },
         },

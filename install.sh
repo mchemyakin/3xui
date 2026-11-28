@@ -7,11 +7,14 @@ umask 077
 
 XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
-PACKAGE_TAG="v1.0.3"
+SING_BOX_VERSION="1.12.12"
+SING_BOX_ARCHIVE_SHA256="7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f"
+PACKAGE_TAG="v1.0.4"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
 AUTO_PORT="${XUI_AUTO_PORT:-38443}"
+SOTA_ADMIN_INSTALL="${SOTA_ADMIN_INSTALL:-1}"
 RESET_ADMIN=0
 
 log() { printf '\n==> %s\n' "$1"; }
@@ -25,6 +28,7 @@ Environment overrides:
   XUI_SUBSCRIPTION_PORT   Subscription HTTPS port (default: 18444)
   XUI_AUTO_PORT           Reserved future AUTO port (default: 38443)
   XUI_SERVER_IP           Public IPv4 for URLs and the certificate IP SAN
+  SOTA_ADMIN_INSTALL      Install Sota Control after the helper (default: 1; 0 skips it)
 
 --reset-admin explicitly resets only the admin username/password on an existing
 installation. It does not reset users, subscriptions, HWID, or inbounds.
@@ -45,12 +49,13 @@ done
 . /etc/os-release
 [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 24.04 ]] || die "Only Ubuntu 24.04 is supported"
 [[ $(uname -m) == x86_64 ]] || die "The pinned release currently supports only x86_64/amd64"
+[[ $SOTA_ADMIN_INSTALL == 0 || $SOTA_ADMIN_INSTALL == 1 ]] || die "SOTA_ADMIN_INSTALL must be 0 or 1"
 if ! command -v wget >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
     apt-get install -y -q ca-certificates wget >/dev/null
 fi
-for command_name in wget sha256sum tar awk grep; do
+for command_name in wget sha256sum tar awk grep cmp; do
     command -v "$command_name" >/dev/null 2>&1 || die "Missing required command: $command_name"
 done
 
@@ -99,7 +104,16 @@ awk -v prefix="$SOURCE_PREFIX" '
     index($0, prefix "/") != 1 { exit 1 }
     /^\// || /(^|\/)\.\.($|\/)/ { exit 1 }
 ' "$WORK/source-files" || die "Source archive has unsafe or unexpected paths"
-for required in install.sh pyproject.toml sota_3xui_gateway/cli.py sota_3xui_gateway/gateway.py sota_3xui_gateway/xray.py; do
+for required in \
+    install.sh pyproject.toml \
+    sota_3xui_gateway/cli.py sota_3xui_gateway/gateway.py sota_3xui_gateway/xray.py \
+    sota_3xui_gateway/helper_server.py \
+    deploy/sota-3xui-helper.service deploy/sota-3xui-helper.socket \
+    deploy/sota-sing-box.service deploy/sota-xray-custom.service \
+    sota_export_web/pyproject.toml sota_export_web/app/main.py \
+    sota_export_web/app/admin.py sota_export_web/app/static/index.html \
+    sota_export_web/deploy/sota-export-web.service \
+    sota_export_web/deploy/install_public.sh; do
     grep -Fxq "$SOURCE_PREFIX/$required" "$WORK/source-files" || die "Source archive is missing $required"
 done
 mkdir -p "$WORK/source"
@@ -125,24 +139,6 @@ if address.version != 4:
 if not address.is_global and os.environ.get("XUI_ALLOW_NON_PUBLIC_IP") != "1":
     raise SystemExit("XUI_SERVER_IP is not public; set XUI_ALLOW_NON_PUBLIC_IP=1 only for an isolated smoke test")
 PY
-
-log "Installing the independent converter into /opt/sota-3xui-gateway"
-CONVERTER=/opt/sota-3xui-gateway
-if [[ -x $CONVERTER/.venv/bin/sota-3xui-convert ]]; then
-    log "Existing converter installation preserved"
-else
-    [[ ! -e $CONVERTER ]] || die "$CONVERTER exists but is incomplete; refusing to overwrite it"
-    install -d -m 755 "$CONVERTER"
-    cp -a "$SOURCE_DIR/pyproject.toml" "$SOURCE_DIR/README.md" "$SOURCE_DIR/sota_3xui_gateway" "$CONVERTER/"
-    python3 -m venv --system-site-packages "$CONVERTER/.venv"
-    "$CONVERTER/.venv/bin/python" -m pip install --no-deps --no-build-isolation "$CONVERTER" >/dev/null
-fi
-if [[ ! -e /usr/local/bin/sota-3xui-convert ]] || { [[ -L /usr/local/bin/sota-3xui-convert ]] && [[ $(readlink /usr/local/bin/sota-3xui-convert) == "$CONVERTER/.venv/bin/sota-3xui-convert" ]]; }; then
-    ln -sfn "$CONVERTER/.venv/bin/sota-3xui-convert" /usr/local/bin/sota-3xui-convert
-else
-    die "/usr/local/bin/sota-3xui-convert already exists and belongs to another application"
-fi
-"$CONVERTER/.venv/bin/sota-3xui-convert" --help >/dev/null
 
 read_settings() {
     /usr/local/x-ui/x-ui setting -show true > "$WORK/current-settings.txt"
@@ -170,14 +166,9 @@ with opener.open(url, timeout=15) as response:
     if response.status != 200:
         raise SystemExit("Existing admin HTTPS health check failed")
 PY
-    printf 'Admin URL: https://%s:%s%s\n' "$XUI_SERVER_IP" "$ADMIN_PORT" "$BASE_PATH"
     printf 'Existing credentials were not reset. See root-only /etc/x-ui/install-result.env when available.\n'
-    printf 'Converter: /usr/local/bin/sota-3xui-convert\n'
     printf 'No AUTO inbound, upstream, or user route was created or changed.\n'
-    exit 0
-fi
-
-if ((!EXISTING)); then
+elif ((!EXISTING)); then
     log "Downloading pinned official 3x-ui v${XUI_VERSION}"
     XUI_FILE="$WORK/x-ui-linux-amd64.tar.gz"
     wget -q --https-only -O "$XUI_FILE" "https://github.com/MHSanaei/3x-ui/releases/download/v${XUI_VERSION}/x-ui-linux-amd64.tar.gz"
@@ -281,6 +272,7 @@ else
     grep -Fq "Username and password updated successfully" "$WORK/admin-reset.log" || die "The official CLI did not confirm the admin reset"
 fi
 
+if ((!EXISTING || RESET_ADMIN)); then
 CERT_FILE=/etc/x-ui/tls/panel.crt
 if [[ -f $CERT_FILE ]]; then
     CERT_FINGERPRINT=$(openssl x509 -in "$CERT_FILE" -noout -fingerprint -sha256 | cut -d= -f2)
@@ -418,18 +410,157 @@ with open(result, "w") as handle:
         handle.write(f"{key}={shlex.quote(str(value))}\n")
 os.chmod(result, 0o600)
 print("Health checks passed: admin login, authenticated API, invalid admin bearer rejection, and subscription token rejection.")
-print(f"Admin URL: {admin_url}")
-print(f"Username: {username}")
-print(f"Password: {password}")
-print(f"Certificate SHA-256: {fingerprint}")
-print(f"Raw subscription prefix: https://{server_ip}:{actual_sub_port}{raw_path}<subscription-id>")
-print(f"JSON subscription prefix: https://{server_ip}:{actual_sub_port}{json_path}<subscription-id>")
 if existing == "0":
     print(f"AUTO port {auto_port} is reserved only; no AUTO inbound, upstream, or direct user route was created.")
 else:
     print("Existing inbounds and AUTO routing were preserved; no new upstream was configured.")
-print("Credentials saved root-only at /etc/x-ui/install-result.env (mode 600).")
+print("Credentials and access paths saved root-only at /etc/x-ui/install-result.env (mode 600).")
 print("The self-signed certificate must be explicitly trusted by the browser/client.")
 PY
 unset PANEL_USERNAME PANEL_PASSWORD
+fi
+
+log "Installing the independent converter into /opt/sota-3xui-gateway"
+CONVERTER=/opt/sota-3xui-gateway
+if [[ -x $CONVERTER/.venv/bin/sota-3xui-convert && -f $CONVERTER/sota_3xui_gateway/helper_server.py && -f $CONVERTER/.package-tag ]] && [[ $(<"$CONVERTER/.package-tag") == "$PACKAGE_TAG" ]]; then
+    log "Existing converter installation preserved"
+else
+    [[ ! -e $CONVERTER || -f $CONVERTER/pyproject.toml ]] || die "$CONVERTER exists but belongs to another application; refusing to overwrite it"
+    install -d -m 755 "$CONVERTER"
+    cp -a "$SOURCE_DIR/pyproject.toml" "$SOURCE_DIR/README.md" "$SOURCE_DIR/sota_3xui_gateway" "$CONVERTER/"
+    [[ -x $CONVERTER/.venv/bin/python ]] || python3 -m venv --system-site-packages "$CONVERTER/.venv"
+    "$CONVERTER/.venv/bin/python" -m pip install --no-deps --no-build-isolation "$CONVERTER" >/dev/null
+    printf '%s\n' "$PACKAGE_TAG" > "$CONVERTER/.package-tag"
+    chmod 600 "$CONVERTER/.package-tag"
+fi
+if [[ ! -e /usr/local/bin/sota-3xui-convert ]] || { [[ -L /usr/local/bin/sota-3xui-convert ]] && [[ $(readlink /usr/local/bin/sota-3xui-convert) == "$CONVERTER/.venv/bin/sota-3xui-convert" ]]; }; then
+    ln -sfn "$CONVERTER/.venv/bin/sota-3xui-convert" /usr/local/bin/sota-3xui-convert
+else
+    die "/usr/local/bin/sota-3xui-convert already exists and belongs to another application"
+fi
+"$CONVERTER/.venv/bin/sota-3xui-convert" --help >/dev/null
+
+log "Preparing helper users, state directories, and control socket security"
+getent group sotagateway >/dev/null || groupadd --system sotagateway
+if ! id sotagateway >/dev/null 2>&1; then
+    useradd --system --gid sotagateway --no-create-home --shell /usr/sbin/nologin sotagateway
+fi
+getent group control >/dev/null || groupadd --system control
+getent group sotaexport >/dev/null || groupadd --system sotaexport
+if ! id sotaexport >/dev/null 2>&1; then
+    useradd --system --gid sotaexport --no-create-home --shell /usr/sbin/nologin sotaexport
+fi
+usermod -a -G control sotaexport
+install -d -o root -g root -m 700 /var/lib/sota-3xui-gateway
+install -d -o sotagateway -g sotagateway -m 700 /var/lib/sota-sing-box /var/lib/sota-xray-custom
+install -d -o root -g sotagateway -m 750 /etc/sota-sing-box /etc/sota-xray-custom
+install -d -o root -g root -m 755 /opt/sota-sing-box /opt/sota-xray-custom
+
+log "Installing pinned sing-box v${SING_BOX_VERSION}"
+SING_BOX_BINARY=/opt/sota-sing-box/sing-box
+if [[ -x $SING_BOX_BINARY ]] && "$SING_BOX_BINARY" version 2>/dev/null | grep -Fq "sing-box version ${SING_BOX_VERSION}"; then
+    log "Pinned sing-box binary is already installed"
+else
+    SING_BOX_PREFIX="sing-box-${SING_BOX_VERSION}-linux-amd64"
+    SING_BOX_FILE="$WORK/${SING_BOX_PREFIX}.tar.gz"
+    wget -q --https-only -O "$SING_BOX_FILE" "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/${SING_BOX_PREFIX}.tar.gz"
+    printf '%s  %s\n' "$SING_BOX_ARCHIVE_SHA256" "$SING_BOX_FILE" | sha256sum -c - >/dev/null
+    tar -tzf "$SING_BOX_FILE" > "$WORK/sing-box-files"
+    awk -v prefix="$SING_BOX_PREFIX" '
+        $0 == prefix "/" { next }
+        index($0, prefix "/") != 1 { exit 1 }
+        /^\// || /(^|\/)\.\.($|\/)/ { exit 1 }
+    ' "$WORK/sing-box-files" || die "sing-box archive has unsafe paths"
+    grep -Fxq "$SING_BOX_PREFIX/sing-box" "$WORK/sing-box-files" || die "sing-box archive is missing its binary"
+    mkdir -p "$WORK/sing-box-release"
+    tar -xzf "$SING_BOX_FILE" -C "$WORK/sing-box-release" --no-same-owner --no-same-permissions
+    install -m 755 "$WORK/sing-box-release/$SING_BOX_PREFIX/sing-box" "$SING_BOX_BINARY"
+fi
+"$SING_BOX_BINARY" version > "$WORK/sing-box-version.txt"
+grep -Fq "sing-box version ${SING_BOX_VERSION}" "$WORK/sing-box-version.txt" || die "Installed sing-box version does not match the pin"
+
+log "Installing custom Xray without starting it"
+CUSTOM_XRAY_SOURCE=/usr/local/x-ui/bin/xray-linux-amd64
+if [[ ! -x /opt/sota-xray-custom/xray ]] || ! cmp -s "$CUSTOM_XRAY_SOURCE" /opt/sota-xray-custom/xray; then
+    install -m 755 "$CUSTOM_XRAY_SOURCE" /opt/sota-xray-custom/xray
+fi
+/opt/sota-xray-custom/xray version > "$WORK/custom-xray-version.txt" 2>&1
+
+for unit_name in \
+    sota-3xui-helper.service sota-3xui-helper.socket \
+    sota-sing-box.service sota-xray-custom.service; do
+    install -o root -g root -m 644 "$SOURCE_DIR/deploy/$unit_name" "/etc/systemd/system/$unit_name"
+done
+systemd-analyze verify \
+    /etc/systemd/system/sota-3xui-helper.service \
+    /etc/systemd/system/sota-3xui-helper.socket \
+    /etc/systemd/system/sota-sing-box.service \
+    /etc/systemd/system/sota-xray-custom.service
+systemctl daemon-reload
+systemctl enable sota-3xui-helper.socket sota-3xui-helper.service
+systemctl restart sota-3xui-helper.socket
+systemctl restart sota-3xui-helper.service
+systemctl is-active --quiet sota-3xui-helper.socket || die "Helper socket did not become active"
+systemctl is-active --quiet sota-3xui-helper.service || die "Helper service did not become active"
+[[ $(stat -c '%U:%G:%a' /run/sota-3xui-helper/control.sock) == root:control:660 ]] || die "Helper socket ownership or mode is unsafe"
+[[ $(stat -c '%U:%G:%a' /run/sota-3xui-helper) == root:control:750 ]] || die "Helper socket directory ownership or mode is unsafe"
+runuser -u sotaexport -- python3 - <<'PY'
+import json
+import socket
+import struct
+
+request = {"version": 1, "id": "install-health", "method": "system.status", "params": {}}
+payload = json.dumps(request).encode()
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+    connection.settimeout(20)
+    connection.connect("/run/sota-3xui-helper/control.sock")
+    connection.sendall(struct.pack(">I", len(payload)) + payload)
+    header = connection.recv(4)
+    if len(header) != 4:
+        raise SystemExit("Helper health check returned a short frame")
+    size = struct.unpack(">I", header)[0]
+    body = bytearray()
+    while len(body) < size:
+        chunk = connection.recv(size - len(body))
+        if not chunk:
+            raise SystemExit("Helper health check returned a short response")
+        body.extend(chunk)
+response = json.loads(body)
+if response.get("id") != "install-health" or response.get("ok") is not True:
+    raise SystemExit("Helper authenticated socket health check failed")
+PY
+
+if [[ $SOTA_ADMIN_INSTALL == 1 ]]; then
+    log "Installing Sota Control from the checked source/install_public.sh"
+    ADMIN_SOURCE="$SOURCE_DIR/sota_export_web"
+    ADMIN_INSTALLER="$ADMIN_SOURCE/deploy/install_public.sh"
+    for required in \
+        pyproject.toml app/main.py app/admin.py app/security.py app/device.py \
+        app/static/index.html deploy/sota-export-web.service deploy/install_public.sh; do
+        [[ -f $ADMIN_SOURCE/$required && ! -L $ADMIN_SOURCE/$required ]] || die "Checked Sota Control source is missing $required"
+    done
+    bash -n "$ADMIN_INSTALLER"
+    ADMIN_INSTALLER_SUM=$(sha256sum "$ADMIN_INSTALLER")
+    ADMIN_INSTALLER_SUM=${ADMIN_INSTALLER_SUM%% *}
+    install -d -o root -g root -m 755 /opt/sota-export-web
+    (
+        umask 022
+        tar --exclude=.git --exclude=.venv --exclude=.data --exclude=.pytest_cache --exclude=__pycache__ \
+            -C "$ADMIN_SOURCE" -cf - . | tar --no-same-permissions -C /opt/sota-export-web -xf -
+    )
+    chmod 755 /opt/sota-export-web
+    chmod -R u=rwX,go=rX /opt/sota-export-web/app /opt/sota-export-web/deploy
+    chmod 644 /opt/sota-export-web/pyproject.toml /opt/sota-export-web/README.md
+    DEPLOYED_ADMIN_SUM=$(sha256sum /opt/sota-export-web/deploy/install_public.sh)
+    DEPLOYED_ADMIN_SUM=${DEPLOYED_ADMIN_SUM%% *}
+    [[ $DEPLOYED_ADMIN_SUM == "$ADMIN_INSTALLER_SUM" ]] || die "Deployed Sota Control installer differs from the checked source"
+    bash -n /opt/sota-export-web/deploy/install_public.sh
+    SOTA_PUBLIC_HOST="${SOTA_PUBLIC_HOST:-$XUI_SERVER_IP}" \
+        SOTA_HTTPS_PORT="${SOTA_HTTPS_PORT:-8444}" \
+        bash /opt/sota-export-web/deploy/install_public.sh
+else
+    log "Sota Control installation skipped by SOTA_ADMIN_INSTALL=0"
+fi
+
 printf 'Converter CLI: sota-3xui-convert <existing-export.zip> --output-dir <directory>\n'
+printf 'No Sota export, probe, group, inbound, client, sing-box, or custom Xray start was performed.\n'

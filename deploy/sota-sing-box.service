@@ -10,9 +10,9 @@ Group=sotagateway
 WorkingDirectory=/var/lib/sota-sing-box
 Environment=XDG_CACHE_HOME=/var/lib/sota-sing-box/cache
 UMask=0077
-ExecStart=/opt/sota-sing-box/sing-box run -c /etc/sota-sing-box/gateway.json
-Restart=on-failure
-RestartSec=5
+ExecStartPre=/opt/sota-sing-box/sing-box check -c /etc/sota-sing-box/sing-box-gateway.json
+ExecStart=/opt/sota-sing-box/sing-box run -c /etc/sota-sing-box/sing-box-gateway.json
+Restart=no
 TimeoutStopSec=20
 
 StateDirectory=sota-sing-box

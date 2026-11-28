@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Sota Control — приватная панель управления Sota Export">
+  <title>Sota Control — Обзор</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-view">Перейти к содержимому</a>
+  <svg class="icon-sprite" aria-hidden="true">
+    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-upstream" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="i-groups" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8.1 8.1 0 1 0 .2 4M20 4v7h-7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.7 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.4 6.6a9 9 0 1 1-12.8 0M12 2v10"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 0 20M12 2a15.3 15.3 0 0 0 0 20"/></symbol>
+  </svg>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Основная навигация">
+      <a class="brand" href="#/dashboard" aria-label="Sota Control — обзор"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><span class="brand-copy"><strong>Sota Control</strong><small>Admin panel</small></span></a>
+      <nav class="side-nav" aria-label="Разделы панели">
+        <a href="#/dashboard" data-route="dashboard"><svg class="icon" aria-hidden="true"><use href="#i-dashboard"></use></svg><span>Обзор</span></a>
+        <a href="#/groups" data-route="groups"><svg class="icon" aria-hidden="true"><use href="#i-groups"></use></svg><span>Группы</span></a>
+        <a href="#/custom" data-route="custom"><svg class="icon" aria-hidden="true"><use href="#i-import"></use></svg><span>Custom upstreams</span></a>
+        <a href="#/latency" data-route="latency"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg><span>Замеры</span></a>
+        <a href="#/backups" data-route="backups"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg><span>Резервные копии</span></a>
+        <a href="#/settings" data-route="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Настройки</span></a>
+      </nav>
+      <div class="sidebar-note"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg><div><strong>Безопасный режим</strong><p>Последовательный Sota Export без фоновых health-check.</p></div></div>
+      <p class="sidebar-foot">Приватное управление инфраструктурой</p>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <a class="mobile-brand" href="#/dashboard" aria-label="Sota Control — обзор"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span><strong>Sota Control</strong></a>
+        <div class="page-heading"><p class="eyebrow" id="page-kicker">Центр управления</p><h1 id="page-title" tabindex="-1">Обзор</h1><p id="page-description">Состояние инфраструктуры и активной конфигурации.</p></div>
+        <div class="topbar-actions"><span class="session-badge" id="session-badge"><span class="status-dot"></span>Защищённая сессия</span><button class="button secondary refresh-button" id="refresh-view" type="button"><svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>Обновить</span></button></div>
+      </header>
+      <main class="view-container" id="main-view" aria-labelledby="page-title" tabindex="-1"><div class="skeleton-layout" role="status" aria-label="Загрузка данных"><span class="visually-hidden">Загрузка данных…</span><div class="skeleton skeleton-title"></div><div class="skeleton-grid"><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div><div class="skeleton skeleton-card"></div></div></div></main>
+      <footer class="workspace-footer"><span>Sota Control</span><span>Изменения требуют явного подтверждения</span></footer>
+    </div>
+  </div>
+  <nav class="mobile-nav" aria-label="Разделы панели">
+    <a href="#/dashboard" data-route="dashboard"><svg class="icon" aria-hidden="true"><use href="#i-dashboard"></use></svg><span>Обзор</span></a>
+    <a href="#/groups" data-route="groups"><svg class="icon" aria-hidden="true"><use href="#i-groups"></use></svg><span>Группы</span></a>
+    <a href="#/custom" data-route="custom" aria-label="Custom upstreams"><svg class="icon" aria-hidden="true"><use href="#i-import"></use></svg><span>Custom</span></a>
+    <a href="#/latency" data-route="latency" aria-label="Замеры задержек"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg><span>Замеры</span></a>
+    <a href="#/backups" data-route="backups" aria-label="Резервные копии"><svg class="icon" aria-hidden="true"><use href="#i-archive"></use></svg><span>Копии</span></a>
+    <a href="#/settings" data-route="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>Настройки</span></a>
+  </nav>
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-relevant="additions"></div>
+  <div id="modal-root"></div>
+  <noscript><div class="noscript">Для работы панели необходимо включить JavaScript.</div></noscript>
+</body>
+</html>

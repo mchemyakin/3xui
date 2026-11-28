@@ -1,0 +1,11 @@
+.git
+.github
+.venv
+.data
+__pycache__
+.pytest_cache
+*.pyc
+*.zip
+tests
+export
+exports

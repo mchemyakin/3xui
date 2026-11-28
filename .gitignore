@@ -11,3 +11,17 @@ export/
 exports/
 dist/
 *.egg-info/
+/sotaexport/
+/runtime/
+/var/lib/sota-3xui-gateway/
+/var/lib/sota-export-web/
+/devices/packages/*.deb
+/devices/packages/SHA256SUMS
+SelectelAR
+.data/
+venv/
+*.deb
+proxy.env
+install-result.env
+device_id
+/backups/
