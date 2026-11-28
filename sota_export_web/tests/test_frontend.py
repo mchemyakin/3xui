@@ -32,6 +32,7 @@ class Parser(HTMLParser):
     [
         ("dashboard", "renderDashboard", "Обзор"),
         ("groups", "renderGroups", "Группы"),
+        ("servers", "renderServers", "Серверы"),
         ("custom", "renderCustom", "Custom"),
         ("latency", "renderLatency", "Замеры"),
         ("backups", "renderBackups", "Копии"),
@@ -55,7 +56,6 @@ def test_removed_views_and_unknown_route_fallbacks():
         "/api/admin/clients",
         "/api/admin/subscriptions",
         "revealedSubscription",
-        "navigator.clipboard",
         "innerHTML",
         "localStorage",
         "sessionStorage",
@@ -444,4 +444,106 @@ def test_accessibility_responsive_and_pending_basics():
     assert re.search(r"@media\s*\(prefers-reduced-motion:\s*reduce\)", CSS)
     assert re.search(r"@media\s*\(max-width:\s*680px\)", CSS)
     assert re.search(r"min-width:\s*360px", CSS)
-    assert re.search(r"grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)", CSS)
+    assert re.search(r"grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)", CSS)
+
+
+def test_broker_servers_page_loads_all_dto_and_creates_external_server():
+    page = JS[JS.index("async function renderServers"):JS.index("const routeRenderers")]
+    assert 'api("/api/admin/broker/servers")' in page
+    assert 'api("/api/admin/broker/clients")' in page
+    assert 'api("/api/admin/broker/tokens")' in page
+    assert 'api("/api/admin/groups")' in page
+    assert "renderBrokerClients(clientList, groups)" in page
+    assert "renderBrokerTokens(clientList, tokenList)" in page
+    create = JS[JS.index("function openCreateBrokerServer"):JS.index("function openCreateBrokerClient")]
+    assert 'api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } })' in create
+    assert "openCreateBrokerServer" in JS
+    assert "server.display_name" in page
+
+
+def test_broker_client_create_update_attach_detach_and_typed_revoke():
+    create = JS[JS.index("function openCreateBrokerClient"):JS.index("function openEditBrokerClient")]
+    assert "server_id: server.value" in create
+    assert "group_id: primary.value" in create
+    assert "group_ids: groupIds" in create
+    assert "traffic_limit_bytes: Number(quota.value)" in create
+    assert "expiry_at: isoFromBrokerInput(expiry.value)" in create
+    assert "limit_ip: Number(limitIp.value)" in create
+    assert 'api("/api/admin/broker/clients", { method: "POST", body: bodyPayload })' in create
+    edit = JS[JS.index("function openEditBrokerClient"):JS.index("function openBrokerAttachments")]
+    assert "enabled: enabled.checked" in edit
+    assert "bodyPayload.display_name = name.value.trim()" in edit
+    assert 'method: "PATCH"' in edit
+    attachments = JS[JS.index("function openBrokerAttachments"):JS.index("async function revokeBrokerClient")]
+    assert "group_ids: groupIds" in attachments
+    assert 'run("DELETE", detach)' in attachments
+    assert "attachments" in attachments
+    revoke = JS[JS.index("async function revokeBrokerClient"):JS.index("function brokerExportLinks")]
+    assert "typedConfirmation: client.display_name || client.client_id" in revoke
+    assert "confirm: true" in revoke
+    assert 'method: "POST", body: { confirm: true }' in revoke
+    for forbidden in ("client.uuid", "client.subId", "client.vless"):
+        assert forbidden not in JS
+
+
+def test_broker_token_scope_create_rotate_and_revoke_payloads():
+    create = JS[JS.index("function openCreateBrokerToken"):JS.index("async function rotateBrokerToken")]
+    assert "client_id: clientSelect.value" in create
+    assert "group_ids: groupIds" in create
+    assert "formats" in create
+    assert "expires_at: expiresAt" in create
+    assert 'api("/api/admin/broker/tokens", { method: "POST", body: { client_id: clientSelect.value, group_ids: groupIds, formats, expires_at: expiresAt } })' in create
+    rotate = JS[JS.index("async function rotateBrokerToken"):JS.index("async function revokeBrokerToken")]
+    assert "expires_at: expiresAt" in rotate
+    assert '/rotate`' in rotate
+    revoke = JS[JS.index("async function revokeBrokerToken"):JS.index("function renderBrokerClients")]
+    assert "showConfirm" in revoke
+    assert 'method: "POST", body: {}' in revoke
+    assert "token.export_id" in revoke
+
+
+def test_broker_one_time_raw_token_cleanup_and_memory_only_copy():
+    assert "function clearBrokerRawToken()" in JS
+    assert "state.brokerRawToken = null" in JS
+    assert "state.brokerRawTokenExport = null" in JS
+    assert 'document.querySelector("#broker-raw-token")' in JS
+    assert "dialog.addEventListener(\"close\", clearBrokerRawToken, { once: true })" in JS
+    assert "clearBrokerRawToken();\n  const meta = routeMeta[route];" in JS
+    assert "window.addEventListener(\"pagehide\", () => {\n  stopExportPolling();\n  clearBrokerRawToken();" in JS
+    assert "state.brokerRawToken = result.token" in JS
+    assert "state.brokerRawTokenExport = result.export_id" in JS
+    assert "await renderRoute();\n        showBrokerRawToken(result);" in JS
+    assert "navigator.clipboard.writeText(raw)" in JS
+    assert JS.count("navigator.clipboard") == 2
+    assert "localStorage" not in JS
+    assert "sessionStorage" not in JS
+    assert "console." not in JS
+
+
+def test_broker_export_https_links_formats_and_bearer_without_secret_examples():
+    source = JS[JS.index("function brokerExportLinks"):JS.index("async function copyBrokerRawToken")]
+    assert 'publicFormats.push("raw", "vless.txt")' in source
+    assert 'publicFormats.push("xray.json")' in source
+    assert 'publicFormats.push("sing-box.json")' in source
+    assert '`/api/broker/exports/${encodeURIComponent(exportId)}/${format}`' in source
+    assert 'url.protocol = "https:"' in source
+    assert "new URL(" in source
+    assert 'rel: "noopener noreferrer"' in source
+    assert "Authorization: Bearer <raw-token>" in JS
+    assert "Не добавляйте token в URL" in JS
+    assert "?token=" not in source
+    assert "access_token" not in source
+    assert "result.token" not in source
+
+
+def test_broker_responsive_cards_and_no_ordinary_subscription_clients():
+    assert ".broker-grid" in CSS
+    assert ".broker-form-grid" in CSS
+    assert ".checkbox-grid" in CSS
+    assert ".raw-token" in CSS
+    assert ".export-link" in CSS
+    assert "broker-grid,.broker-form-grid,.checkbox-grid { grid-template-columns:1fr; }" in CSS
+    assert "не являются обычными клиентами 3x-ui" in JS
+    assert "renderSubscriptions" not in JS
+    assert "/api/admin/subscriptions" not in JS
+    assert "client_id" in JS

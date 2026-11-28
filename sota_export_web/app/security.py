@@ -99,7 +99,7 @@ def install_security(app: FastAPI, sessions: SessionStore, proxy_token: str | No
     @app.middleware("http")
     async def protect(request: Request, call_next):
         response = None
-        if request.url.path != "/api/health":
+        if request.url.path != "/api/health" and not request.url.path.startswith("/api/broker/exports/"):
             supplied_proxy_token = request.headers.get(PROXY_HEADER, "")
             if not expected_proxy_token or not secrets.compare_digest(
                 supplied_proxy_token.encode("utf-8"), expected_proxy_token.encode("utf-8")
@@ -121,7 +121,11 @@ def install_security(app: FastAPI, sessions: SessionStore, proxy_token: str | No
 
         if response is None:
             response = await call_next(request)
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = (
+            "private, no-store"
+            if request.url.path.startswith("/api/broker/exports/")
+            else "no-store"
+        )
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; "
             "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "

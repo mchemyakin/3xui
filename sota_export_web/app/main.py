@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from .admin import router as admin_router
+from .broker import router as broker_router
 from .device import load_or_create_device_id, normalize_device_id
 from .exporter import ExportError, normalize_access_key
 from .helper_client import HelperClient, HelperError
@@ -127,6 +128,7 @@ def create_app(
         return {"status": "deleted"}
 
     app.include_router(admin_router)
+    app.include_router(broker_router)
 
     @app.get("/", include_in_schema=False)
     async def index():

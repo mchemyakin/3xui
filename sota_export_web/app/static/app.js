@@ -10,6 +10,7 @@ const modalRoot = document.querySelector("#modal-root");
 const routeMeta = {
   dashboard: { title: "Обзор", kicker: "Центр управления", description: "Состояние инфраструктуры и активной конфигурации." },
   groups: { title: "Группы", kicker: "Единый центр управления", description: "Generations, экспорт, узлы и автоматический выбор." },
+  servers: { title: "Серверы", kicker: "Broker выдача", description: "External servers, broker clients, tokens и HTTPS exports." },
   custom: { title: "Custom upstreams", kicker: "Xray custom nodes", description: "VLESS import, transport, адреса и управление custom upstreams." },
   latency: { title: "Замеры", kicker: "Latency control", description: "Status, schedule, Direct/proxy routes и ручной TCP pass." },
   backups: { title: "Резервные копии", kicker: "Восстановление", description: "Список копий, даты, размеры и создание вручную." },
@@ -34,6 +35,8 @@ const state = {
   groupsData: null,
   customUpstreams: [],
   customById: new Map(),
+  brokerRawToken: null,
+  brokerRawTokenExport: null,
 };
 const numberFormat = new Intl.NumberFormat("ru-RU");
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -1796,9 +1799,500 @@ async function renderSettings(version) {
           dom("div", { className: "button-group" }, restart))))));
 }
 
+function clearBrokerRawToken() {
+  state.brokerRawToken = null;
+  state.brokerRawTokenExport = null;
+  const value = document.querySelector("#broker-raw-token");
+  if (value) value.textContent = "";
+}
+
+function brokerExpiry(value) {
+  if (!value) return "Без ограничения";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1970) return "Без ограничения";
+  return formatDate(value);
+}
+
+function isoFromBrokerInput(value, fallback = "1970-01-01T00:00:00Z") {
+  if (!value) return fallback;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? fallback : date.toISOString();
+}
+
+function renderGroupChecklist(container, groups, selected = []) {
+  container.replaceChildren();
+  for (const group of groups) {
+    const id = `${container.id}-${group.group_id}`;
+    const input = dom("input", {
+      attrs: { type: "checkbox", id, value: group.group_id },
+      props: { checked: selected.includes(group.group_id) },
+    });
+    container.append(dom("label", { className: "checkbox-field", attrs: { for: id } }, input,
+      dom("span", { text: `${group.display_name || group.group_id} · ${group.group_id}` })));
+  }
+}
+
+function checkedGroupIds(container) {
+  return [...container.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
+}
+
+function openCreateBrokerServer() {
+  const { dialog, form, body, footer } = createDialog("Новый external server", "Введите только display name. Connection details не требуются.");
+  const name = dom("input", { attrs: { id: "broker-server-name", type: "text", required: true, maxlength: 128, autocomplete: "off", autofocus: true } });
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const save = makeButton("Создать server", { icon: "plus", variant: "primary", type: "submit" });
+  footer.append(cancel, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const displayName = name.value.trim();
+    if (!displayName) {
+      error.textContent = "Введите display name.";
+      error.hidden = false;
+      return;
+    }
+    withPending(save, async () => {
+      try {
+        await api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } });
+        dialog.close("created");
+        showToast("External server создан.", "success");
+        await renderRoute();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  });
+}
+
+function openCreateBrokerClient(servers, groups) {
+  const { dialog, form, body, footer } = createDialog("Новый broker client", "Выдача через broker, не через обычную 3x-ui подписку.");
+  const server = dom("select", { attrs: { id: "broker-client-server", required: true } });
+  for (const item of servers) server.append(dom("option", { text: item.display_name || item.server_id, attrs: { value: item.server_id } }));
+  const primary = dom("select", { attrs: { id: "broker-client-primary", required: true } });
+  for (const group of groups) primary.append(dom("option", { text: `${group.display_name || group.group_id} · ${group.group_id}`, attrs: { value: group.group_id } }));
+  const name = dom("input", { attrs: { id: "broker-client-name", type: "text", maxlength: 128, autocomplete: "off", placeholder: "Необязательное display name" } });
+  const quota = dom("input", { attrs: { id: "broker-client-quota", type: "number", min: "0", step: "1", required: true }, props: { value: "0" } });
+  const expiry = dom("input", { attrs: { id: "broker-client-expiry", type: "datetime-local" } });
+  const limitIp = dom("input", { attrs: { id: "broker-client-limit-ip", type: "number", min: "0", step: "1", required: true }, props: { value: "0" } });
+  const groupBox = dom("div", { className: "checkbox-grid", attrs: { id: "broker-client-groups" } });
+  renderGroupChecklist(groupBox, groups, groups[0] ? [groups[0].group_id] : []);
+  primary.addEventListener("change", () => {
+    const current = checkedGroupIds(groupBox);
+    if (!current.includes(primary.value)) current.push(primary.value);
+    renderGroupChecklist(groupBox, groups, current);
+  });
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "broker-form-grid" },
+      dom("div", { className: "field" }, dom("label", { text: "Server", attrs: { for: server.id } }), server),
+      dom("div", { className: "field" }, dom("label", { text: "Primary group", attrs: { for: primary.id } }), primary),
+      dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name),
+      dom("div", { className: "field" }, dom("label", { text: "Traffic limit bytes (0 = unlimited)", attrs: { for: quota.id } }), quota),
+      dom("div", { className: "field" }, dom("label", { text: "Expiry", attrs: { for: expiry.id } }), expiry),
+      dom("div", { className: "field" }, dom("label", { text: "Limit IP (0 = unlimited)", attrs: { for: limitIp.id } }), limitIp)),
+    dom("div", { className: "field" }, dom("span", { className: "field-label", text: "Groups" }), groupBox), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const save = makeButton("Создать client", { icon: "plus", variant: "primary", type: "submit" });
+  footer.append(cancel, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const groupIds = checkedGroupIds(groupBox);
+    error.hidden = true;
+    if (!groupIds.length) {
+      error.textContent = "Выберите хотя бы одну group.";
+      error.hidden = false;
+      return;
+    }
+    const bodyPayload = {
+      server_id: server.value,
+      group_id: primary.value,
+      group_ids: groupIds,
+      traffic_limit_bytes: Number(quota.value),
+      expiry_at: isoFromBrokerInput(expiry.value),
+      limit_ip: Number(limitIp.value),
+    };
+    if (name.value.trim()) bodyPayload.display_name = name.value.trim();
+    withPending(save, async () => {
+      try {
+        await api("/api/admin/broker/clients", { method: "POST", body: bodyPayload });
+        dialog.close("created");
+        showToast("Broker client создан.", "success");
+        await renderRoute();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  });
+}
+
+function openEditBrokerClient(client) {
+  const { dialog, form, body, footer } = createDialog("Изменить broker client", "Enabled, quota, expiry, limit IP и display name.");
+  const name = dom("input", { attrs: { id: "broker-edit-name", type: "text", maxlength: 128, autocomplete: "off" }, props: { value: client.display_name || "" } });
+  const enabled = dom("input", { attrs: { id: "broker-edit-enabled", type: "checkbox", role: "switch" }, props: { checked: client.enabled === true } });
+  const quota = dom("input", { attrs: { id: "broker-edit-quota", type: "number", min: "0", step: "1", required: true }, props: { value: String(client.traffic_limit_bytes ?? 0) } });
+  const expiry = dom("input", { attrs: { id: "broker-edit-expiry", type: "datetime-local" } });
+  const limitIp = dom("input", { attrs: { id: "broker-edit-limit-ip", type: "number", min: "0", step: "1", required: true }, props: { value: String(client.limit_ip ?? 0) } });
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name),
+    dom("label", { className: "switch-field", attrs: { for: enabled.id } }, enabled, dom("span", { text: "Enabled" })),
+    dom("div", { className: "broker-form-grid" },
+      dom("div", { className: "field" }, dom("label", { text: "Traffic limit bytes", attrs: { for: quota.id } }), quota),
+      dom("div", { className: "field" }, dom("label", { text: "Expiry", attrs: { for: expiry.id } }), expiry),
+      dom("div", { className: "field" }, dom("label", { text: "Limit IP", attrs: { for: limitIp.id } }), limitIp)), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const save = makeButton("Сохранить", { icon: "check", variant: "primary", type: "submit" });
+  footer.append(cancel, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const bodyPayload = {
+      enabled: enabled.checked,
+      traffic_limit_bytes: Number(quota.value),
+      expiry_at: isoFromBrokerInput(expiry.value),
+      limit_ip: Number(limitIp.value),
+    };
+    if (name.value.trim()) bodyPayload.display_name = name.value.trim();
+    withPending(save, async () => {
+      try {
+        await api(`/api/admin/broker/clients/${encodeURIComponent(client.client_id)}`, { method: "PATCH", body: bodyPayload });
+        dialog.close("updated");
+        showToast("Broker client обновлён.", "success");
+        await renderRoute();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  });
+}
+
+function openBrokerAttachments(client, groups) {
+  const { dialog, form, body, footer } = createDialog("Attach / detach groups", "Изменения применяются только к broker client.");
+  const box = dom("div", { className: "checkbox-grid", attrs: { id: "broker-attachment-groups" } });
+  renderGroupChecklist(box, groups, client.group_ids || []);
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "field" }, dom("span", { className: "field-label", text: "Groups" }), box), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const attach = makeButton("Attach выбранные", { icon: "plus", variant: "primary", type: "submit" });
+  const detach = makeButton("Detach выбранные", { icon: "close", variant: "danger", type: "submit" });
+  footer.append(cancel, attach, detach);
+  const run = (method, button) => {
+    const groupIds = checkedGroupIds(box);
+    if (!groupIds.length) {
+      error.textContent = "Выберите хотя бы одну group.";
+      error.hidden = false;
+      return;
+    }
+    withPending(button, async () => {
+      try {
+        await api(`/api/admin/broker/clients/${encodeURIComponent(client.client_id)}/attachments`, { method, body: { group_ids: groupIds } });
+        dialog.close(method === "POST" ? "attached" : "detached");
+        showToast(`Groups ${method === "POST" ? "attach" : "detach"} выполнены.`, "success");
+        await renderRoute();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (event.submitter === detach) run("DELETE", detach);
+    else run("POST", attach);
+  });
+}
+
+async function revokeBrokerClient(client, button) {
+  const confirmed = await showConfirm({
+    title: "Revoke broker client?",
+    description: "Client будет отключён, а активные tokens отозваны. Действие нельзя отменить через UI.",
+    target: client.display_name || client.client_id,
+    confirmLabel: "Revoke client",
+    danger: true,
+    typedConfirmation: client.display_name || client.client_id,
+  });
+  if (!confirmed) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/broker/clients/${encodeURIComponent(client.client_id)}/revoke`, { method: "POST", body: { confirm: true } });
+      showToast("Broker client и активные tokens отозваны.", "success");
+      await renderRoute();
+    } catch (error) {
+      handleMutationError(error);
+    }
+  });
+}
+
+function brokerExportLinks(exportId, formats = ["raw", "xray.json", "sing-box.json"]) {
+  const container = dom("div", { className: "export-links" });
+  const publicFormats = [];
+  if (formats.includes("raw")) publicFormats.push("raw", "vless.txt");
+  if (formats.includes("xray.json")) publicFormats.push("xray.json");
+  if (formats.includes("sing-box.json")) publicFormats.push("sing-box.json");
+  for (const format of publicFormats) {
+    const url = new URL(`/api/broker/exports/${encodeURIComponent(exportId)}/${format}`, window.location.origin);
+    url.protocol = "https:";
+    const link = dom("a", {
+      className: "export-link code",
+      text: url.href,
+      attrs: { href: url.href, target: "_blank", rel: "noopener noreferrer", "aria-label": `Скачать ${format}` },
+    });
+    container.append(link);
+  }
+  return container;
+}
+
+async function copyBrokerRawToken(button) {
+  const raw = state.brokerRawToken;
+  if (!raw) return;
+  const source = document.querySelector("#broker-raw-token");
+  await withPending(button, async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(raw);
+      } else {
+        const selection = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(source);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const copied = document.execCommand("copy");
+        selection.removeAllRanges();
+        if (!copied) throw new Error("Copy unavailable");
+      }
+      showToast("Raw token скопирован. Храните его как пароль.", "success");
+    } catch {
+      showToast("Автоматическое копирование недоступно. Выделите raw token вручную.", "error");
+    }
+  });
+}
+
+function showBrokerRawToken(result) {
+  clearBrokerRawToken();
+  state.brokerRawToken = result.token;
+  state.brokerRawTokenExport = result.export_id;
+  const { dialog, body, footer } = createDialog("Сохраните one-time raw token", "Token показывается один раз и очищается при закрытии этого окна и смене страницы.");
+  const value = dom("code", { className: "raw-token code", attrs: { id: "broker-raw-token", tabindex: "0" } });
+  value.textContent = result.token;
+  body.append(dom("div", { className: "notice warning" }, icon("alert"),
+      dom("div", {}, dom("strong", { text: "Сохраните token сейчас" }), dom("p", { text: "После закрытия raw token будет удалён из памяти view. В списке остаётся только export_id." }))),
+    value,
+    dom("p", { className: "code", text: `export_id: ${result.export_id}` }),
+    brokerExportLinks(result.export_id),
+    dom("p", { className: "field-hint", text: "Для скачивания используйте Authorization: Bearer <raw-token> вручную. Не добавляйте token в URL." }));
+  const copy = makeButton("Копировать raw token", { icon: "import", variant: "secondary" });
+  copy.addEventListener("click", () => copyBrokerRawToken(copy));
+  const close = makeButton("Закрыть и очистить", { icon: "close", variant: "primary" });
+  close.addEventListener("click", () => dialog.close("done"));
+  footer.append(copy, close);
+  dialog.addEventListener("close", clearBrokerRawToken, { once: true });
+}
+
+function openCreateBrokerToken(clients, groups) {
+  const { dialog, form, body, footer } = createDialog("Новый broker token", "Scope groups, formats и expiry обязательны.");
+  const clientSelect = dom("select", { attrs: { id: "broker-token-client", required: true } });
+  const activeClients = clients.filter((client) => client.enabled === true);
+  for (const client of activeClients) clientSelect.append(dom("option", { text: `${client.display_name || client.client_id} · ${client.client_id}`, attrs: { value: client.client_id } }));
+  const groupBox = dom("div", { className: "checkbox-grid", attrs: { id: "broker-token-groups" } });
+  const updateGroups = () => {
+    const client = activeClients.find((item) => item.client_id === clientSelect.value);
+    renderGroupChecklist(groupBox, groups.filter((group) => client?.group_ids?.includes(group.group_id)), client?.group_ids || []);
+  };
+  clientSelect.addEventListener("change", updateGroups);
+  updateGroups();
+  const formatBox = dom("div", { className: "checkbox-grid", attrs: { id: "broker-token-formats" } });
+  for (const format of ["raw", "xray.json", "sing-box.json"]) {
+    const id = `broker-format-${format.replace(".", "-")}`;
+    const input = dom("input", { attrs: { id, type: "checkbox", value: format, checked: format === "raw" } });
+    formatBox.append(dom("label", { className: "checkbox-field", attrs: { for: id } }, input, dom("span", { text: format })));
+  }
+  const expiry = dom("input", { attrs: { id: "broker-token-expiry", type: "datetime-local", required: true } });
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "field" }, dom("label", { text: "Broker client", attrs: { for: clientSelect.id } }), clientSelect),
+    dom("div", { className: "field" }, dom("span", { className: "field-label", text: "Scope groups" }), groupBox),
+    dom("div", { className: "field" }, dom("span", { className: "field-label", text: "Formats" }), formatBox),
+    dom("div", { className: "field" }, dom("label", { text: "Expires at", attrs: { for: expiry.id } }), expiry), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const save = makeButton("Создать token", { icon: "plus", variant: "primary", type: "submit" });
+  footer.append(cancel, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const groupIds = checkedGroupIds(groupBox);
+    const formats = checkedGroupIds(formatBox);
+    error.hidden = true;
+    if (!groupIds.length || !formats.length) {
+      error.textContent = "Выберите хотя бы одну group и format.";
+      error.hidden = false;
+      return;
+    }
+    const expiresAt = isoFromBrokerInput(expiry.value, "");
+    if (!expiresAt) {
+      error.textContent = "Укажите expiry token.";
+      error.hidden = false;
+      return;
+    }
+    withPending(save, async () => {
+      try {
+        const result = await api("/api/admin/broker/tokens", { method: "POST", body: { client_id: clientSelect.value, group_ids: groupIds, formats, expires_at: expiresAt } });
+        dialog.close("created");
+        await renderRoute();
+        showBrokerRawToken(result);
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  });
+}
+
+async function rotateBrokerToken(token) {
+  const { dialog, form, body, footer } = createDialog("Rotate broker token", "Старый raw token будет отозван. Новый появится один раз.");
+  const expiry = dom("input", { attrs: { id: "broker-rotate-expiry", type: "datetime-local", required: true } });
+  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
+  body.append(dom("div", { className: "field" }, dom("label", { text: "Новый expires at", attrs: { for: expiry.id } }), expiry), error);
+  const cancel = makeButton("Отмена", { variant: "secondary" });
+  cancel.addEventListener("click", () => dialog.close("cancel"));
+  const save = makeButton("Rotate token", { icon: "refresh", variant: "primary", type: "submit" });
+  footer.append(cancel, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const expiresAt = isoFromBrokerInput(expiry.value, "");
+    if (!expiresAt) {
+      error.textContent = "Укажите новый expiry.";
+      error.hidden = false;
+      return;
+    }
+    withPending(save, async () => {
+      try {
+        const result = await api(`/api/admin/broker/tokens/${encodeURIComponent(token.token_id)}/rotate`, { method: "POST", body: { expires_at: expiresAt } });
+        dialog.close("rotated");
+        await renderRoute();
+        showBrokerRawToken(result);
+      } catch (requestError) {
+        error.textContent = requestError.message;
+        error.hidden = false;
+      }
+    });
+  });
+}
+
+async function revokeBrokerToken(token, button) {
+  const confirmed = await showConfirm({
+    title: "Revoke broker token?",
+    description: "Public export по этому export_id перестанет работать. Raw token в списке не отображается.",
+    target: token.export_id,
+    confirmLabel: "Revoke token",
+    danger: true,
+  });
+  if (!confirmed) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/broker/tokens/${encodeURIComponent(token.token_id)}/revoke`, { method: "POST", body: {} });
+      showToast("Broker token отозван.", "success");
+      await renderRoute();
+    } catch (error) {
+      handleMutationError(error);
+    }
+  });
+}
+
+function renderBrokerClients(clients, groups) {
+  if (!clients.length) return dom("div", { className: "card" }, emptyState("Broker clients пока нет", "Создайте client с primary и multi groups.", "groups"));
+  return dom("div", { className: "broker-grid" }, clients.map((client) => {
+    const enabled = client.enabled === true;
+    const edit = makeButton("Изменить", { icon: "settings", variant: "secondary", small: true });
+    edit.addEventListener("click", () => openEditBrokerClient(client));
+    const attach = makeButton("Groups", { icon: "groups", variant: "secondary", small: true });
+    attach.addEventListener("click", () => openBrokerAttachments(client, groups));
+    const revoke = makeButton("Revoke", { icon: "close", variant: "danger", small: true });
+    revoke.addEventListener("click", () => revokeBrokerClient(client, revoke));
+    const traffic = client.traffic || {};
+    return dom("article", { className: "card broker-card" },
+      dom("div", { className: "card-heading" },
+        dom("div", {}, dom("h2", { text: client.display_name || client.client_id }), dom("p", { className: "code", text: `${client.client_id} · ${client.server_id}` })),
+        makeBadge(enabled ? "Enabled" : "Disabled", enabled ? "success" : "warning")),
+      dom("dl", { className: "definition-list" },
+        dom("div", {}, dom("dt", { text: "Primary" }), dom("dd", { className: "code", text: client.group_id || "—" })),
+        dom("div", {}, dom("dt", { text: "Groups" }), dom("dd", { className: "code", text: (client.group_ids || []).join(", ") || "—" })),
+        dom("div", {}, dom("dt", { text: "Traffic" }), dom("dd", { text: `${formatBytes(traffic.total ?? ((Number(traffic.up) || 0) + (Number(traffic.down) || 0)))} / ${formatBytes(client.traffic_limit_bytes)}` })),
+        dom("div", {}, dom("dt", { text: "Expiry" }), dom("dd", { text: brokerExpiry(client.expiry_at) })),
+        dom("div", {}, dom("dt", { text: "Limit IP" }), dom("dd", { text: client.limit_ip || "Unlimited" }))),
+      dom("div", { className: "button-group" }, edit, attach, revoke));
+  }));
+}
+
+function renderBrokerTokens(clients, tokens) {
+  if (!tokens.length) return dom("div", { className: "card" }, emptyState("Tokens пока нет", "Создайте token с groups, formats и expiry.", "archive"));
+  const clientNames = new Map(clients.map((client) => [client.client_id, client.display_name || client.client_id]));
+  return dom("div", { className: "broker-grid" }, tokens.map((token) => {
+    const revoked = Boolean(token.revoked_at);
+    const rotate = makeButton("Rotate", { icon: "refresh", variant: "secondary", small: true });
+    rotate.disabled = revoked;
+    rotate.addEventListener("click", () => rotateBrokerToken(token));
+    const revoke = makeButton("Revoke", { icon: "close", variant: "danger", small: true });
+    revoke.disabled = revoked;
+    revoke.addEventListener("click", () => revokeBrokerToken(token, revoke));
+    return dom("article", { className: "card broker-card" },
+      dom("div", { className: "card-heading" },
+        dom("div", {}, dom("h2", { className: "code", text: token.export_id }), dom("p", { text: clientNames.get(token.client_id) || token.client_id })),
+        makeBadge(revoked ? "Revoked" : "Active", revoked ? "danger" : "success")),
+      dom("dl", { className: "definition-list" },
+        dom("div", {}, dom("dt", { text: "Scope groups" }), dom("dd", { className: "code", text: (token.scope?.group_ids || []).join(", ") || "—" })),
+        dom("div", {}, dom("dt", { text: "Formats" }), dom("dd", { text: (token.scope?.formats || []).join(", ") || "—" })),
+        dom("div", {}, dom("dt", { text: "Created" }), dom("dd", { text: formatDate(token.created_at) })),
+        dom("div", {}, dom("dt", { text: "Expires" }), dom("dd", { text: brokerExpiry(token.expires_at) }))),
+      brokerExportLinks(token.export_id, token.scope?.formats || []),
+      dom("p", { className: "field-hint", text: "GET с Authorization: Bearer <raw-token>. Token в URL не передаётся." }),
+      dom("div", { className: "button-group" }, rotate, revoke));
+  }));
+}
+
+async function renderServers(version) {
+  try {
+    const servers = await api("/api/admin/broker/servers");
+    if (version !== state.routeVersion) return;
+    const clients = await api("/api/admin/broker/clients");
+    if (version !== state.routeVersion) return;
+    const tokens = await api("/api/admin/broker/tokens");
+    if (version !== state.routeVersion) return;
+    const groupPayload = await api("/api/admin/groups");
+    if (version !== state.routeVersion) return;
+    const serverList = Array.isArray(servers.servers) ? servers.servers : [];
+    const clientList = Array.isArray(clients.clients) ? clients.clients : [];
+    const tokenList = Array.isArray(tokens.tokens) ? tokens.tokens : [];
+    const groups = Array.isArray(groupPayload.groups) ? groupPayload.groups : [];
+    const createServer = makeButton("Создать server", { icon: "plus", variant: "primary" });
+    createServer.addEventListener("click", openCreateBrokerServer);
+    const createClient = makeButton("Создать client", { icon: "plus", variant: "primary" });
+    createClient.disabled = !serverList.length || !groups.length;
+    createClient.addEventListener("click", () => openCreateBrokerClient(serverList, groups));
+    const createToken = makeButton("Создать token", { icon: "plus", variant: "primary" });
+    createToken.disabled = !clientList.some((client) => client.enabled === true) || !groups.length;
+    createToken.addEventListener("click", () => openCreateBrokerToken(clientList, groups));
+    mainView.replaceChildren(dom("div", { className: "stack" },
+      dom("div", { className: "notice" }, icon("shield"),
+        dom("div", {}, dom("strong", { text: "Broker выдача" }), dom("p", { text: "External servers и broker clients не являются обычными клиентами 3x-ui. UUID, subId и VLESS не отображаются. Raw token показывается только один раз." }))),
+      dom("section", { className: "section" },
+        sectionHeading("External servers", "Список servers и создание по display name.", createServer),
+        serverList.length ? dom("div", { className: "button-group" }, serverList.map((server) => makeBadge(`${server.display_name || server.server_id} · ${server.server_id}`, "accent", "server"))) : dom("div", { className: "card" }, emptyState("External servers пока нет", "Создайте первый server для broker выдачи.", "server"))),
+      dom("section", { className: "section" }, sectionHeading("Broker clients", "Groups, traffic, quota, expiry и enabled.", createClient), renderBrokerClients(clientList, groups)),
+      dom("section", { className: "section" }, sectionHeading("Tokens и HTTPS exports", "One-time raw token; постоянные ссылки только по export_id.", createToken), renderBrokerTokens(clientList, tokenList)),
+    ));
+  } catch (error) {
+    if (version === state.routeVersion) mainView.replaceChildren(errorState(error, renderRoute));
+  }
+}
+
 const routeRenderers = {
   dashboard: renderDashboard,
   groups: renderGroups,
+  servers: renderServers,
   custom: renderCustom,
   latency: renderLatency,
   backups: renderBackups,
@@ -1811,6 +2305,7 @@ async function renderRoute() {
   const version = ++state.routeVersion;
   stopExportPolling();
   closeDialogs();
+  clearBrokerRawToken();
   const meta = routeMeta[route];
   pageTitle.textContent = meta.title;
   pageKicker.textContent = meta.kicker;
@@ -1841,6 +2336,7 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("pagehide", () => {
   stopExportPolling();
+  clearBrokerRawToken();
   state.csrfToken = null;
 });
 refreshButton.addEventListener("click", () => withPending(refreshButton, renderRoute));

@@ -136,6 +136,7 @@ docker exec "$NAME" bash -c '
     test "$(curl -sS --noproxy "*" --max-time 15 -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/api/session)" = 403
     test "$(curl -k -sS --noproxy "*" --max-time 15 -o /dev/null -w "%{http_code}" https://127.0.0.1:8444/api/session)" = 401
     test "$(curl -k -sS --noproxy "*" --max-time 15 -u "admin:$admin_password" -o /dev/null -w "%{http_code}" https://127.0.0.1:8444/api/session)" = 200
+    test "$(curl -k -sS --noproxy "*" --max-time 15 -o /dev/null -w "%{http_code}" https://127.0.0.1:8444/api/broker/exports/export-1/raw)" = 401
     umask 077
     sha256sum \
         /etc/x-ui/x-ui.db \

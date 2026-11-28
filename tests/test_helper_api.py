@@ -87,15 +87,16 @@ class FakeApi(FakeXuiApi):
 
     def update_client(self, inbound_id, client):
         self.client_update_calls.append((inbound_id, copy.deepcopy(client)))
-        inbound = next(item for item in self.inbounds if item["id"] == inbound_id)
-        settings = json.loads(inbound["settings"])
-        clients = settings["clients"]
-        index = next(
-            index for index, item in enumerate(clients)
-            if item["email"] == client["email"]
-        )
-        clients[index] = copy.deepcopy(client)
-        inbound["settings"] = json.dumps(settings)
+        for inbound in self.inbounds:
+            settings = json.loads(inbound["settings"])
+            clients = settings["clients"]
+            index = next(
+                (index for index, item in enumerate(clients) if item["email"] == client["email"]),
+                None,
+            )
+            if index is not None:
+                clients[index] = copy.deepcopy(client)
+                inbound["settings"] = json.dumps(settings)
 
 
 class FakeDeployment:

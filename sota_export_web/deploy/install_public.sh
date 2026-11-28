@@ -166,11 +166,16 @@ https://$PUBLIC_HOST:$HTTPS_PORT {
     request_body {
         max_size 32KB
     }
-    basic_auth {
-        admin $password_hash
+    handle /api/broker/exports/* {
+        reverse_proxy 127.0.0.1:8000
     }
-    reverse_proxy 127.0.0.1:8000 {
-        header_up X-Sota-Proxy-Token "$proxy_token"
+    handle {
+        basic_auth {
+            admin $password_hash
+        }
+        reverse_proxy 127.0.0.1:8000 {
+            header_up X-Sota-Proxy-Token "$proxy_token"
+        }
     }
 }
 EOF

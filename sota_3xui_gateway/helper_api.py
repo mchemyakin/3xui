@@ -23,6 +23,7 @@ from .cli import (
     stage_generation,
 )
 from .groups import GROUPS, GROUP_BY_ID
+from .helper_broker import HelperBroker
 from .helper_custom import CustomUpstreamStore, custom_vless_to_xray
 from .helper_devices import (
     FLEET_PROXY_PORTS,
@@ -118,6 +119,15 @@ _MUTATING_METHODS = frozenset({
     "client.sync_additional_attachments",
     "inbound.sync_dynamic_routes",
     "device.bind_proxy",
+    "broker.server.create",
+    "broker.client.create",
+    "broker.client.attach",
+    "broker.client.detach",
+    "broker.client.update",
+    "broker.client.revoke",
+    "broker.token.create",
+    "broker.token.rotate",
+    "broker.token.revoke",
 })
 
 
@@ -563,6 +573,7 @@ class HelperAPI:
         self.xray_config_path = Path(xray_config_path)
         self.xray_key_runner = xray_key_runner or XrayRunner()
         self.xray_test_runner = xray_test_runner or XrayRunner()
+        self.broker = HelperBroker(self)
 
     def _api(self) -> Any:
         if self._xui_api is None:
@@ -616,6 +627,19 @@ class HelperAPI:
                 "inbound.rename_display": self.inbound_rename_display,
                 "inbound.sync_dynamic_routes": self.inbound_sync_dynamic_routes,
                 "device.bind_proxy": self.device_bind_proxy,
+                "broker.server.list": self.broker.server_list,
+                "broker.server.create": self.broker.server_create,
+                "broker.client.list": self.broker.client_list,
+                "broker.client.create": self.broker.client_create,
+                "broker.client.attach": self.broker.client_attach,
+                "broker.client.detach": self.broker.client_detach,
+                "broker.client.update": self.broker.client_update,
+                "broker.client.revoke": self.broker.client_revoke,
+                "broker.token.list": self.broker.token_list,
+                "broker.token.create": self.broker.token_create,
+                "broker.token.rotate": self.broker.token_rotate,
+                "broker.token.revoke": self.broker.token_revoke,
+                "broker.render": self.broker.render,
                 "group.list": self.group_list,
                 "group.catalog": self.group_list,
                 "group.create": self.group_create,
