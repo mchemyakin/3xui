@@ -440,9 +440,9 @@ class XuiApi:
             raise XuiError("XUI client identity is invalid")
         self._login()
         self._request(
-            f"panel/api/clients/update/{urllib.parse.quote(email, safe='')}",
+            f"panel/api/clients/update/{urllib.parse.quote(email, safe='')}?inboundIds={inbound_id}",
             method="POST",
-            payload={"client": client, "inboundIds": [inbound_id]},
+            payload=client,
             csrf=self._csrf,
         )
 

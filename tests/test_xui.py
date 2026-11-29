@@ -516,8 +516,8 @@ def test_client_api_methods_use_official_payloads(monkeypatch):
     )
     assert calls[1][0] == "panel/api/clients/list"
     assert calls[2] == (
-        "panel/api/clients/update/macbook", "POST",
-        {"client": client, "inboundIds": [42]}, None, "fake-csrf",
+        "panel/api/clients/update/macbook?inboundIds=42", "POST",
+        client, None, "fake-csrf",
     )
     assert calls[3] == (
         "panel/api/clients/del/macbook", "POST", {}, None, "fake-csrf",
