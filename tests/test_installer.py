@@ -76,7 +76,7 @@ def test_clean_install_order_is_official_then_helper_then_admin():
 
 
 def test_future_release_and_source_archive_contain_control_and_helper():
-    assert 'PACKAGE_TAG="v1.0.11"' in INSTALLER
+    assert 'PACKAGE_TAG="v1.0.12"' in INSTALLER
     for required in (
         "sota_export_web/deploy/install_public.sh",
         "sota_export_web/app/main.py",
@@ -124,6 +124,8 @@ def test_helper_sidecars_and_state_are_installed_without_vpn_activation():
     assert "CUSTOM_XRAY_SOURCE=/usr/local/x-ui/bin/xray-linux-amd64" in INSTALLER
     assert 'install -m 755 "$CUSTOM_XRAY_SOURCE" /opt/sota-xray-custom/xray' in INSTALLER
     assert 'cmp -s "$CUSTOM_XRAY_SOURCE" /opt/sota-xray-custom/xray' in INSTALLER
+    assert 'install -m 755 "$SOURCE_DIR/devices/$file" "/opt/sota-device-pilot/$file"' in INSTALLER
+    assert 'bash "$INSTALL_DIR/provision.sh"' not in INSTALLER
     assert "install -d -o root -g root -m 700 /var/lib/sota-3xui-gateway /var/lib/sota-devices" in INSTALLER
     assert "install -d -o sotagateway -g sotagateway -m 700 /var/lib/sota-sing-box /var/lib/sota-xray-custom" in INSTALLER
     assert "usermod -a -G control sotaexport" in INSTALLER

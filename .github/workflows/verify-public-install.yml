@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Download installer exactly as a user
-        run: wget -O /tmp/install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.11/install.sh
+        run: wget -O /tmp/install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.12/install.sh
       - name: Install on clean Ubuntu without VPN traffic
         run: sudo env XUI_SERVER_IP=127.0.0.1 XUI_ALLOW_NON_PUBLIC_IP=1 bash /tmp/install_3xui.sh
       - name: Verify official panel, helper, and Sota Control

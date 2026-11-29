@@ -56,8 +56,8 @@
 
 ## Release
 
-- Version: `v1.0.11`.
-- Commit subject: `Fix Docker login and orphaned broker revocation` + handoff follow-up.
-- Source asset: `3xui-1.0.11-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.12`.
+- Commit subject: `Fix Docker login and orphaned broker revocation` + installer follow-up.
+- Source asset: `3xui-1.0.12-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

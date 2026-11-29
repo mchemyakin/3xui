@@ -9,7 +9,7 @@ XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
 SING_BOX_VERSION="1.12.12"
 SING_BOX_ARCHIVE_SHA256="7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f"
-PACKAGE_TAG="v1.0.11"
+PACKAGE_TAG="v1.0.12"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -502,6 +502,15 @@ if [[ ! -x /opt/sota-xray-custom/xray ]] || ! cmp -s "$CUSTOM_XRAY_SOURCE" /opt/
     install -m 755 "$CUSTOM_XRAY_SOURCE" /opt/sota-xray-custom/xray
 fi
 /opt/sota-xray-custom/xray version > "$WORK/custom-xray-version.txt" 2>&1
+
+if [[ -d /opt/sota-device-pilot ]]; then
+    for file in provision.sh common.sh create.sh start.sh stop.sh status.sh recreate.sh fleet.sh device_action.sh device-idle.sh install-fleet.sh entrypoint.sh verify-image.sh; do
+        install -m 755 "$SOURCE_DIR/devices/$file" "/opt/sota-device-pilot/$file"
+    done
+    for file in Dockerfile compose.yaml .dockerignore; do
+        install -m 644 "$SOURCE_DIR/devices/$file" "/opt/sota-device-pilot/$file"
+    done
+fi
 
 for unit_name in \
     sota-3xui-helper.service sota-3xui-helper.socket \
