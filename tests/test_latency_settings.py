@@ -1,12 +1,15 @@
 import json
 from datetime import datetime
 
+from tests.test_custom import link
+from sota_3xui_gateway.state import _atomic_write, _json_bytes
+
 import pytest
 
 from sota_3xui_gateway.helper_latency import LatencyManager
 from sota_3xui_gateway.helper_socks5 import ProxyError
 from sota_3xui_gateway.state import _atomic_write, _json_bytes
-from tests.test_helper_api import helper_setup, request
+from tests.test_helper_api import FakeLatencySidecar, helper_setup, request
 from tests.test_helper_latency import manager_with_targets
 
 
@@ -22,7 +25,7 @@ def test_settings_validation_swap_no_immediate_persistence_and_secret_sanitizati
     probes = []
     helper.latency.connector = lambda *args: probes.append(args) or 10.0
     helper.latency.proxy_connector = lambda *args: probes.append(args) or 10.0
-    proxy_url = "socks5://fake-user:fake-password@192.0.2.10:1080"
+    proxy_url = link("tcp")
 
     defaults = helper.handle(request("latency.settings_get"))
     assert defaults["result"] == {
@@ -57,11 +60,11 @@ def test_settings_validation_swap_no_immediate_persistence_and_secret_sanitizati
         "direct_interval_max_seconds": 18000,
         "proxy_interval_min_seconds": 3600,
         "proxy_interval_max_seconds": 10800,
-        "proxy": {"configured": True, "scheme": "socks5"},
+        "proxy": {"configured": True, "scheme": "vless"},
         "route_mode": "proxy",
         "fallback_active": False,
         "last_proxy_error": None,
-        "sidecar": None,
+        "sidecar": {"configured": True, "state": "running"},
     }
     assert probes == []
     status = helper.latency.status()
@@ -89,6 +92,7 @@ def test_settings_validation_swap_no_immediate_persistence_and_secret_sanitizati
     }))
     assert replay == changed
     reopened = LatencyManager(helper.state_root, helper.generations)
+    reopened.settings_store.sidecar = FakeLatencySidecar()
     assert reopened.settings_get() == changed["result"]
     assert probes == []
 
@@ -118,7 +122,7 @@ def test_settings_ranges_and_clear_validation(helper_setup, minimum, maximum):
         "interval_min_seconds": minimum,
         "interval_max_seconds": maximum,
         "clear_proxy": True,
-        "proxy_url": "socks5://127.0.0.1:1080",
+        "proxy_url": link("tcp"),
     }))
     assert response["error"]["code"] == "invalid_request"
 
@@ -149,7 +153,7 @@ def test_route_cache_isolation_and_streak_reset_without_layout_route_change(help
         "enabled": False,
         "interval_min_seconds": 3600,
         "interval_max_seconds": 10800,
-        "proxy_url": "socks5://127.0.0.1:1080",
+        "proxy_url": link("tcp"),
     }))
 
     assert changed["ok"] is True
@@ -226,7 +230,7 @@ def test_proxy_preflight_failure_runs_one_direct_pass_and_keeps_credentials(tmp_
         enabled=True,
         minimum=3600,
         maximum=10800,
-        proxy_url="socks5://user:pass@192.0.2.99:1080",
+        proxy_url=link("tcp"),
         proxy_minimum=60,
         proxy_maximum=60,
     )
@@ -315,7 +319,7 @@ def test_independent_intervals_inactive_edit_and_route_switch_rescheduling(helpe
     assert reopened.settings_get()["proxy_interval_min_seconds"] == 120
 
     switched = helper.handle(request("latency.settings_set", {
-        "proxy_url": "socks5://fake-user:fake-pass@192.0.2.20:1080",
+        "proxy_url": link("tcp"),
     }))
     assert switched["result"]["route_mode"] == "proxy"
     assert switched["result"]["interval_min_seconds"] == 120
@@ -417,7 +421,7 @@ def test_midpass_proxy_circuit_persists_fallback_without_direct_duplicate(tmp_pa
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://user:pass@192.0.2.99:1080",
+        proxy_url=link("tcp"),
     )
 
     result = manager.refresh()
@@ -450,7 +454,7 @@ def test_high_proxy_latency_vpn_and_block_do_not_trigger_fallback(tmp_path):
     manager.proxy_connector = slow_proxy
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://user:pass@192.0.2.99:1080",
+        proxy_url=link("tcp"),
     )
     slow = manager.refresh()
     assert slow["status"] == "success"
@@ -479,7 +483,7 @@ def test_high_proxy_latency_vpn_and_block_do_not_trigger_fallback(tmp_path):
 
 def test_bracketed_ipv6_proxy_api_and_secret_roundtrip(helper_setup):
     helper = helper_setup[0]
-    proxy_url = "socks5://fake-user:fake-pass@[2001:db8::1]:1080"
+    proxy_url = link("tcp", host="[2001:db8::1]")
 
     response = helper.handle(request("latency.settings_set", {
         "proxy_url": proxy_url,
@@ -487,20 +491,78 @@ def test_bracketed_ipv6_proxy_api_and_secret_roundtrip(helper_setup):
     }))
 
     assert response["ok"] is True
-    assert response["result"]["proxy"] == {"configured": True, "scheme": "socks5"}
+    assert response["result"]["proxy"] == {"configured": True, "scheme": "vless"}
     assert "2001:db8::1" not in json.dumps(response)
     assert "fake-user" not in json.dumps(response)
     assert "fake-pass" not in json.dumps(response)
     proxy = helper.latency.settings_store.proxy()
-    assert (proxy.host, proxy.port, proxy.username, proxy.password) == (
-        "2001:db8::1", 1080, "fake-user", "fake-pass"
-    )
+    assert (proxy.host, proxy.port) == ("127.0.0.1", 13080)
+    assert proxy.username and proxy.password
     reopened = LatencyManager(helper.state_root, helper.generations)
     persisted = reopened.settings_store.proxy()
-    assert (persisted.host, persisted.port, persisted.username, persisted.password) == (
-        "2001:db8::1", 1080, "fake-user", "fake-pass"
-    )
+    assert (persisted.host, persisted.port) == ("127.0.0.1", 13080)
+    assert persisted.username == proxy.username
+    assert persisted.password == proxy.password
     assert proxy_url in helper.latency.settings_store.secret_path.read_text(encoding="utf-8")
     assert "2001:db8::1" not in helper.latency.settings_store.manifest_path.read_text(encoding="utf-8")
     assert "fake-user" not in helper.operations.path.read_text(encoding="utf-8")
     assert "fake-pass" not in helper.operations.path.read_text(encoding="utf-8")
+
+
+def test_socks5_request_rejected_and_legacy_secret_migrates_to_direct(helper_setup):
+    helper = helper_setup[0]
+    rejected = helper.handle(request("latency.settings_set", {
+        "proxy_url": "socks5://127.0.0.1:1080",
+    }))
+    assert rejected["error"]["code"] == "invalid_request"
+
+    store = helper.latency.settings_store
+    _atomic_write(store.manifest_path, _json_bytes({
+        "schema_version": 1,
+        "scheduler_enabled": True,
+        "interval_min_seconds": 7200,
+        "interval_max_seconds": 10800,
+        "route_mode": "proxy",
+        "profile_fingerprint": "a" * 64,
+        "proxy_configured": True,
+        "proxy_scheme": "socks5",
+        "proxy_fingerprint": "a" * 64,
+        "fallback_active": False,
+        "last_proxy_error": None,
+    }))
+    _atomic_write(store.secret_path, _json_bytes({
+        "schema_version": 1,
+        "proxy_url": "socks5://127.0.0.1:1080",
+    }))
+    stops = []
+
+    class MigratingSidecar:
+        def stop(self, remove_config=False):
+            stops.append("stop")
+
+        def prepare(self, proxy_url, local_auth):
+            return None
+
+        def status(self, configured):
+            return type("Status", (), {"dto": lambda self: {
+                "configured": configured,
+                "state": "running",
+            }})()
+
+    store.sidecar = MigratingSidecar()
+
+    migrated = helper.handle(request("latency.settings_get"))
+
+    assert migrated["result"]["route_mode"] == "direct"
+    assert migrated["result"]["proxy"] == {"configured": False, "scheme": None}
+    assert migrated["result"]["interval_min_seconds"] == 7200
+    assert migrated["result"]["interval_max_seconds"] == 10800
+    assert not store.secret_path.exists()
+    assert stops == ["stop"]
+
+    created = helper.handle(request("latency.settings_set", {
+        "proxy_url": link("tcp"),
+    }))
+    assert created["ok"] is True
+    assert created["result"]["proxy"]["scheme"] == "vless"
+    assert store.secret_path.exists()

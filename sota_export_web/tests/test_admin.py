@@ -97,6 +97,25 @@ def custom_mutation_node():
     }
 
 
+def device_status():
+    return {
+        "device_id": "group-6",
+        "running": False,
+        "authenticated": False,
+        "connected": False,
+        "proxy": "127.0.0.1:2086",
+        "server": "de-fra-01",
+        "country_id": "DE",
+        "auto_stop": True,
+        "idle_seconds": 900,
+        "last_activity": None,
+        "last_check": {"ok": True, "http_status": 204, "latency_ms": 42, "stage": "network"},
+        "hwid": SECRET,
+        "access_key": SECRET,
+        "local_auth": SECRET,
+    }
+
+
 def default_results():
     current = layout()
     return {
@@ -125,7 +144,7 @@ def default_results():
             "fallback_active": True,
             "last_proxy_error": "proxy_preflight_failed",
             "route_mode": "direct",
-            "proxy": {"configured": True, "scheme": "socks5"},
+            "proxy": {"configured": True, "scheme": "vless"},
             "cache": {
                 "generation_count": 1,
                 "node_count": 3,
@@ -155,10 +174,16 @@ def default_results():
         "custom.import": {"node": custom_mutation_node(), "created": True, "changed": True},
         "custom.update": {"node": custom_mutation_node(), "changed": True},
         "custom.delete": {"node_id": "custom-1", "deleted": True},
-        "group.list": {"active_generation_id": "gen-active", "route_mode": "proxy", **current},
+        "group.list": {
+            "active_generation_id": "gen-active",
+            "route_mode": "proxy",
+            "pool": {"pool_id": "pool-1", "counts": {"nodes": 3, "countries": 1, "providers": ["one"]}},
+            **current,
+        },
         "upstream.catalog": {
             "active_generation_id": "gen-active",
             "route_mode": "proxy",
+            "pool": {"pool_id": "pool-1", "counts": {"nodes": 3, "countries": 1, "providers": ["one"]}},
             "selections": current["selections"],
             "generations": [
                 {
@@ -169,6 +194,37 @@ def default_results():
                 }
             ],
         },
+        "device.list": {"devices": [device_status()]},
+        "device.provision": {
+            "device": device_status(),
+            "started": False,
+            "logged_in": False,
+            "connected": False,
+            "changed": True,
+            "backup_id": "backup-device",
+        },
+        "device.start": {"device": device_status(), "backup_id": "backup-device"},
+        "device.stop": {"device": device_status(), "backup_id": "backup-device"},
+        "device.login": {"device": device_status(), "backup_id": "backup-device"},
+        "device.connect": {"device": device_status(), "backup_id": "backup-device"},
+        "device.disconnect": {"device": device_status(), "backup_id": "backup-device"},
+        "device.set_idle": {
+            "device_id": "group-6",
+            "auto_stop": True,
+            "idle_seconds": 900,
+            "last_activity": None,
+            "backup_id": "backup-idle",
+            "ip_address": SECRET,
+            "hwid": SECRET,
+        },
+        "device.check": {
+            "device_id": "group-6",
+            "ok": True,
+            "http_status": 204,
+            "latency_ms": 42,
+            "stage": "network",
+            "access_key": SECRET,
+        },
         "group.create": {
             "group": current["groups"][0], "changed": True, "backup_id": "backup-create"
         },
@@ -178,6 +234,13 @@ def default_results():
             "changed": True,
             "backup_id": "backup-update",
         },
+        "group.delete": {
+            "group_id": "group-6",
+            "unassigned_node_ids": ["node-a"],
+            "changed": True,
+            "backup_id": "backup-delete",
+            "device": {"device_id": "group-6", "deleted": True, "drop": SECRET},
+        },
         "group.auto_enable_all": {
             "active_generation_id": "gen-active",
             "group_ids": ["group-6"],
@@ -186,6 +249,15 @@ def default_results():
         },
         "inbound.sync_dynamic_routes": {
             "synced": ["group-6"], "changed": True, "backup_id": "backup-sync"
+        },
+        "generation.import_pool": {
+            "pool_id": "pool-1",
+            "active_pool_id": "pool-1",
+            "staged": True,
+            "active_generation_id": "gen-active",
+            "counts": {"nodes": 2, "countries": 1, "providers": ["one"]},
+            "groups_created": 0,
+            "inbounds_created": 0,
         },
         "generation.import": {
             "generation_id": "gen-new",
@@ -250,7 +322,7 @@ def settings_dto():
         "direct_interval_max_seconds": 10800,
         "proxy_interval_min_seconds": 60,
         "proxy_interval_max_seconds": 1200,
-        "proxy": {"configured": True, "scheme": "socks5"},
+        "proxy": {"configured": True, "scheme": "vless"},
         "route_mode": "proxy",
         "sidecar": None,
         "fallback_active": True,
@@ -376,6 +448,10 @@ def test_dynamic_upstream_quarantine_custom_transport_and_addresses():
         for path in ("/api/admin/groups", "/api/admin/upstream"):
             body = client.get(path).json()
             assert body["route_mode"] == "proxy"
+            assert body["pool"] == {
+                "pool_id": "pool-1",
+                "counts": {"nodes": 3, "countries": 1, "providers": ["one"]},
+            }
             current = body if path.endswith("groups") else body["generations"][0]
             group = current["groups"][0]
             assert group["group_id"] == "group-6"
@@ -425,15 +501,20 @@ def test_generation_import_same_session_no_export_and_mutations():
         countries, outbounds = add_job(client)
         imported = client.post(
             "/api/admin/upstream/import",
-            json={"job_id": "job-1", "require_115": True, "operation_id": "import-1"},
+            json={"job_id": "job-1", "pool_id": "pool-1", "operation_id": "import-1"},
         )
         assert imported.status_code == 200
+        assert imported.json()["pool_id"] == "pool-1"
+        assert imported.json()["counts"] == {"nodes": 2, "countries": 1, "providers": ["one"]}
+        assert imported.json()["countries"] == 1
+        assert imported.json()["groups_created"] == 0
+        assert imported.json()["inbounds_created"] == 0
         assert helper.calls[-1] == (
-            "generation.import",
+            "generation.import_pool",
             {
                 "connection_list": countries,
                 "sing_box_outbounds": outbounds,
-                "require_115": True,
+                "pool_id": "pool-1",
                 "operation_id": "import-1",
             },
         )
@@ -456,9 +537,12 @@ def test_generation_import_same_session_no_export_and_mutations():
 def test_group_create_update_auto_enable_and_sync_routes():
     helper = FakeHelper()
     with secure_client(make_application(helper)) as client:
-        create = {"display_name": "New group", "operation_id": "group-create"}
+        create = {"display_name": "New group", "create_device": False, "operation_id": "group-create"}
         assert client.post("/api/admin/groups", json=create).status_code == 200
-        assert helper.calls[-1] == ("group.create", create)
+        assert helper.calls[-1] == (
+            "group.create",
+            {"display_name": "New group", "operation_id": "group-create"},
+        )
         update = {
             "display_name": "Updated",
             "node_ids": ["node-a", "custom-1"],
@@ -481,6 +565,19 @@ def test_group_create_update_auto_enable_and_sync_routes():
             json={"node_ids": [], "expected_active_id": "gen-active", "operation_id": OPERATION_ID},
         )
         assert invalid.status_code == 422
+        delete = {"expected_active_id": "gen-active", "confirm": True, "operation_id": "group-delete"}
+        response = client.request("DELETE", "/api/admin/groups/group-6", json=delete)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["device"] == {"device_id": "group-6", "deleted": True}
+        assert SECRET not in response.text
+        assert helper.calls[-1] == ("group.delete", {"group_id": "group-6", **delete})
+        unconfirmed = client.request(
+            "DELETE",
+            "/api/admin/groups/group-6",
+            json={"expected_active_id": "gen-active", "confirm": False, "operation_id": "group-delete-2"},
+        )
+        assert unconfirmed.status_code == 422
 
 
 def test_latency_refresh_default_fallback_and_90_second_timeout():
@@ -521,7 +618,7 @@ def test_latency_settings_independent_only_route_only_and_clear():
 
         helper.results["latency.settings_set"].update(
             route_mode="direct",
-            proxy={"configured": True, "scheme": "socks5"},
+            proxy={"configured": True, "scheme": "vless"},
             fallback_active=False,
             last_proxy_error=None,
         )
@@ -544,7 +641,10 @@ def test_latency_settings_independent_only_route_only_and_clear():
 
 def test_latency_settings_ipv6_auth_proxy_secret_and_reversed_pass_through(caplog):
     helper = FakeHelper()
-    proxy_url = "socks5://user:proxy-secret@[2001:db8::1]:1080"
+    proxy_url = (
+        "vless://11111111-1111-4111-8111-111111111111@[2001:db8::1]:443"
+        "?security=reality&pbk=proxy-secret&sid=abcd#Latency"
+    )
     payload = {
         "interval_min_seconds": 10800,
         "interval_max_seconds": 3600,
@@ -637,6 +737,7 @@ def test_latency_settings_invalid_vless_does_not_leak_secret(caplog):
         {"route_mode": "invalid"},
         {"route_mode": None},
         {"proxy_url": "http://proxy.example:1080"},
+        {"proxy_url": "socks5://user:proxy-secret@proxy.example:1080"},
         {"proxy_url": "socks5://proxy.example:1080/\n"},
         {"proxy_url": "socks5://user:secret@2001:db8::1:1080"},
         {"proxy_url": "socks5://proxy.example:1080", "clear_proxy": True},

@@ -23,7 +23,7 @@ from sota_3xui_gateway.helper_latency import (
 from sota_3xui_gateway.helper_sanitize import HelperError
 from sota_3xui_gateway.state import GenerationStore, _atomic_write, _json_bytes
 from tests.conftest import make_snapshots, write_sotaexport
-from tests.test_helper_api import helper_setup, request
+from tests.test_helper_api import FakeLatencySidecar, helper_setup, request
 
 
 def test_fast_49_9_uses_only_443_and_exits_series_early():
@@ -164,6 +164,7 @@ def manager_with_targets(tmp_path, *, enabled=False, connector=None, clock=None,
         rng=rng,
         vpn_connected=vpn,
     )
+    manager.settings_store.sidecar = FakeLatencySidecar()
     document = {
         "schema_version": 1,
         "generation_id": "generation-1",

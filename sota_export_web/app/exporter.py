@@ -12,6 +12,12 @@ DEFAULT_BASE_URLS = (
     "https://ltekitten.com",
     "https://sotacdn.com",
 )
+REQUEST_TIMEOUT_SECONDS = 30.0
+REQUEST_STAGES = {
+    "/api/v1/public/subscription/profile": "profile",
+    "/api/v1/public/connection/list": "connection_list",
+    "/api/v1/public/connection/connect": "connection_config",
+}
 ProgressCallback = Callable[[int, int, int], None]
 
 
@@ -45,6 +51,15 @@ def _headers(access_key: str) -> dict[str, str]:
     }
 
 
+def _timeout_error(path: str, status_code: int | None = None) -> ExportError:
+    stage = REQUEST_STAGES.get(path, "unknown")
+    status = f" (HTTP {status_code})" if status_code is not None else ""
+    return ExportError(
+        f"Временный timeout API на этапе {stage}{status}. "
+        "Один автоматический повтор запроса также не удался; запуск можно повторить явно."
+    )
+
+
 async def _request_json(
     client: httpx.AsyncClient,
     access_key: str,
@@ -59,16 +74,29 @@ async def _request_json(
     headers = _headers(access_key)
     headers["X-HWID"] = device_id
     headers["X-Device-Name"] = "Sota Export Web"
-    try:
-        response = await client.get(
-            f"{base_url}{path}",
-            params=params,
-            headers=headers,
-        )
-    except httpx.TransportError:
-        raise ExportError(
-            f"API недоступен для {path}. Проверьте сеть и повторите попытку."
-        ) from None
+    response = None
+    for attempt in range(2):
+        try:
+            response = await client.get(
+                f"{base_url}{path}",
+                params=params,
+                headers=headers,
+            )
+        except httpx.TimeoutException:
+            if attempt == 0:
+                await asyncio.sleep(3.0)
+                continue
+            raise _timeout_error(path) from None
+        except httpx.TransportError:
+            raise ExportError(
+                f"API недоступен для {path}. Проверьте сеть и повторите попытку."
+            ) from None
+        if response.status_code == 408 and attempt == 0:
+            await asyncio.sleep(3.0)
+            continue
+        break
+    if response is None or response.status_code == 408:
+        raise _timeout_error(path, 408 if response is not None else None)
     if response.status_code in {400, 401, 402, 403, 404}:
         raise ExportError(f"API отклонил запрос {path} (HTTP {response.status_code}).")
     if response.status_code != 200:
@@ -195,7 +223,7 @@ async def export_subscription(
     access_key = normalize_access_key(access_key)
     device_id = uuid.UUID(device_id).hex
     started_at = datetime.now(timezone.utc).isoformat()
-    timeout = httpx.Timeout(30.0, connect=12.0)
+    timeout = httpx.Timeout(REQUEST_TIMEOUT_SECONDS)
     async with httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,

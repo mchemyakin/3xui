@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .admin import router as admin_router
 from .broker import router as broker_router
+from .devices import router as devices_router
 from .device import load_or_create_device_id, normalize_device_id
 from .exporter import ExportError, normalize_access_key
 from .helper_client import HelperClient, HelperError
@@ -86,13 +87,15 @@ def create_app(
         session_id, current = app.state.sessions.create_or_resume(
             request.cookies.get(SESSION_COOKIE)
         )
+        forwarded_proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+        scheme = forwarded_proto.split(",", 1)[0].strip()
         response = JSONResponse({"csrf_token": current.csrf_token, "expires_in": SESSION_TTL})
         response.set_cookie(
             SESSION_COOKIE,
             session_id,
             max_age=SESSION_TTL,
             httponly=True,
-            secure=True,
+            secure=(scheme == "https"),
             samesite="strict",
             path="/",
         )
@@ -129,6 +132,7 @@ def create_app(
 
     app.include_router(admin_router)
     app.include_router(broker_router)
+    app.include_router(devices_router)
 
     @app.get("/", include_in_schema=False)
     async def index():

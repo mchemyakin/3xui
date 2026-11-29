@@ -3,6 +3,8 @@ import struct
 
 import pytest
 
+from tests.test_custom import link
+
 from sota_3xui_gateway.helper_latency import ping_attempt, ping_gateway
 from sota_3xui_gateway.helper_sanitize import HelperError
 from sota_3xui_gateway.helper_socks5 import (
@@ -268,7 +270,7 @@ def test_full_proxy_pass_uses_successful_443_without_fallback(tmp_path):
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://127.0.0.1:1080",
+        proxy_url=link("tcp"),
     )
 
     result = manager.refresh()
@@ -307,7 +309,7 @@ def test_target_error_after_preflight_does_not_stop_other_nodes(tmp_path):
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://127.0.0.1:1080",
+        proxy_url=link("tcp"),
     )
 
     result = manager.refresh()
@@ -340,7 +342,7 @@ def test_infrastructure_proxy_error_after_preflight_still_opens_circuit(tmp_path
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://127.0.0.1:1080",
+        proxy_url=link("tcp"),
     )
 
     result = manager.refresh()
@@ -427,7 +429,7 @@ def test_proxy_full_pass_uses_four_workers_and_preserves_stage(tmp_path):
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://127.0.0.1:1080",
+        proxy_url=link("tcp"),
     )
     result = manager.refresh()
 
@@ -453,7 +455,7 @@ def test_midpass_circuit_result_contains_sanitized_stage(tmp_path):
     manager.proxy_connector = connector
     manager.settings_set(
         enabled=True,
-        proxy_url="socks5://user:pass@127.0.0.1:1080",
+        proxy_url=link("tcp"),
     )
 
     result = manager.refresh()

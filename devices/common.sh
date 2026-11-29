@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 
 device_proxy_port() {
-    case "$1" in
-        group-1) printf '2081\n' ;;
-        group-2) printf '2082\n' ;;
-        group-3) printf '2083\n' ;;
-        group-4) printf '2080\n' ;;
-        group-5) printf '2084\n' ;;
-        *) return 1 ;;
-    esac
+    [[ "$1" =~ ^group-[1-9][0-9]*$ ]] || return 1
+    local number=${1#group-}
+    if [[ "$1" == group-4 ]]; then
+        printf '2080\n'
+    elif ((10#$number <= 3)); then
+        printf '%s\n' "$((2080 + 10#$number))"
+    else
+        ((10#$number >= 5 && 10#$number <= 63456)) || return 1
+        printf '%s\n' "$((2079 + 10#$number))"
+    fi
 }
 
 DEVICE_ID=${SOTA_DEVICE_ID:-group-4}
 DEVICES_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 STATE_ROOT=${SOTA_DEVICE_STATE_ROOT:-/var/lib/sota-devices}
 DEVICE_DIR="$STATE_ROOT/$DEVICE_ID"
-if [[ "$DEVICE_ID" =~ ^group-[1-5]$ ]]; then
+if [[ "$DEVICE_ID" =~ ^group-[1-9][0-9]*$ ]]; then
     DEFAULT_PROXY_PORT=$(device_proxy_port "$DEVICE_ID")
 else
     DEFAULT_PROXY_PORT=2080
@@ -28,6 +30,7 @@ device_display() {
         group-3) printf ':102\n' ;;
         group-4) printf ':99\n' ;;
         group-5) printf ':103\n' ;;
+        group-*) printf ':%s\n' "$((98 + ${1#group-}))" ;;
         *) return 1 ;;
     esac
 }
@@ -49,7 +52,7 @@ fail() {
 
 parse_options() {
     (($# == 0)) || fail usage
-    [[ "$DEVICE_ID" =~ ^group-[1-5]$ ]] || fail invalid_device_id
+    [[ "$DEVICE_ID" =~ ^group-[1-9][0-9]*$ ]] || fail invalid_device_id
 }
 
 validate_proxy_settings() {
@@ -69,12 +72,15 @@ require_proxy_port_available() {
 }
 
 require_runtime_resources() {
+    local minimum_mb=${1:-${SOTA_DEVICE_MIN_AVAILABLE_MB:-128}}
+    [[ "$minimum_mb" =~ ^[0-9]+$ ]] || fail invalid_min_available_mb
+    ((10#$minimum_mb >= 80)) || fail invalid_min_available_mb
     command -v journalctl >/dev/null 2>&1 || fail journal_unavailable
     [[ -r "$MEMINFO" ]] || fail meminfo_unavailable
     MEM_AVAILABLE_MB=$(awk '/MemAvailable/ {print int($2/1024)}' "$MEMINFO")
     SWAP_FREE_MB=$(awk '/SwapFree/ {print int($2/1024)}' "$MEMINFO")
     [[ "$MEM_AVAILABLE_MB" =~ ^[0-9]+$ && "$SWAP_FREE_MB" =~ ^[0-9]+$ ]] || fail invalid_resources
-    ((MEM_AVAILABLE_MB >= 128 && MEM_AVAILABLE_MB + SWAP_FREE_MB >= 2048)) || fail insufficient_runtime_resources
+    ((MEM_AVAILABLE_MB >= 10#$minimum_mb && MEM_AVAILABLE_MB + SWAP_FREE_MB >= 2048)) || fail insufficient_runtime_resources
     if journalctl -k -b --no-pager -o cat 2>/dev/null | awk \
         'tolower($0) ~ /out of memory|oom-kill|oom_reaper|killed process/ {found=1} END {exit !found}'; then
         fail oom_detected

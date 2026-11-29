@@ -62,6 +62,9 @@ RUN set -eux; \
         libstdc++6 \
         openbox \
         scrot \
+        tesseract-ocr \
+        tesseract-ocr-eng \
+        tesseract-ocr-rus \
         tini \
         util-linux \
         xauth \

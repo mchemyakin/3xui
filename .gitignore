@@ -25,3 +25,4 @@ proxy.env
 install-result.env
 device_id
 /backups/
+/.frontend-staging/

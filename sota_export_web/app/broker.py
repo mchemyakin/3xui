@@ -172,6 +172,11 @@ def sanitize(method: str, value: dict[str, Any]) -> dict[str, Any]:
         return _fields(value, ("changed", "backup_id")) | {"token": _token(value.get("token"))}
     if method == "broker.token.revoke":
         return _fields(value, ("token_id", "revoked", "backup_id"))
+    if method == "broker.render":
+        content = value.get("content")
+        if not isinstance(content, str) or len(content) > 256 * 1024:
+            raise HelperError("protocol_error")
+        return {"content": content}
     return {}
 
 
@@ -199,6 +204,16 @@ async def create_server(payload: ServerCreate, request: Request):
 @router.get(f"{ADMIN_PREFIX}/clients")
 async def clients(request: Request):
     return await _call(request, "broker.client.list")
+
+
+@router.get(f"{ADMIN_PREFIX}/clients/{{client_id}}/render")
+async def render_client_keys(client_id: str, request: Request):
+    rendered = await _call(
+        request,
+        "broker.render",
+        {"client_id": _valid_path(client_id, CLIENT_ID), "format": "raw"},
+    )
+    return {"client_id": client_id, "format": "raw", "content": rendered["content"]}
 
 
 @router.post(f"{ADMIN_PREFIX}/clients")

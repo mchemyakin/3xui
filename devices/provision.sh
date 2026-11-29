@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 
 DEVICE_ID=${SOTA_DEVICE_ID:-group-4}
-[[ "$DEVICE_ID" =~ ^group-[1-5]$ ]] || {
+[[ "$DEVICE_ID" =~ ^group-[1-9][0-9]*$ ]] || {
     printf 'error=invalid_device_id\n' >&2
     exit 1
 }

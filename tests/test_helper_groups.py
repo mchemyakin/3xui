@@ -4,11 +4,23 @@ import time
 
 import pytest
 
+from sota_3xui_gateway.gateway import build_gateway
+from sota_3xui_gateway.helper_api import HelperAPI
 from sota_3xui_gateway.helper_groups import evaluate_auto, node_index
 from sota_3xui_gateway.helper_sanitize import HelperError
-from sota_3xui_gateway.state import _atomic_write, _json_bytes
+from sota_3xui_gateway.state import GenerationStore, _atomic_write, _json_bytes
+from sota_3xui_gateway.xui import XuiStateStore
 from tests.conftest import make_snapshots, write_sotaexport
-from tests.test_helper_api import SING_BOX_SERVICE, helper_setup, request
+from tests.test_helper_api import (
+    SING_BOX_SERVICE,
+    FakeApi,
+    FakeBackups,
+    FakeDeployment,
+    FakeLatencySidecar,
+    helper_setup,
+    request,
+)
+from tests.test_xui import FakeKeyRunner, apply_with_fakes, fake_connection, write_config
 
 
 def test_group_create_empty_inbound_ports_backup_and_client_preservation(helper_setup):
@@ -501,3 +513,77 @@ def test_auto_enable_all_persists_only_flags_without_restart_and_is_idempotent(h
     }))
     assert stale["error"]["code"] == "stale_conflict"
     assert len(backups.created) == 1
+
+
+def test_first_import_without_active_leaves_all_nodes_unassigned(tmp_path, fake_generation):
+    state_root = tmp_path / "state"
+    GenerationStore(state_root)
+    api = FakeApi()
+    config_path = tmp_path / "xray.json"
+    write_config(config_path)
+    _, integration = build_gateway(fake_generation)
+    apply_with_fakes(
+        api,
+        integration,
+        XuiStateStore(state_root / "xui"),
+        config_path,
+        state_root / "xui" / "subscriptions.json",
+        FakeKeyRunner(),
+        lambda arguments: "",
+        [],
+        tmp_path / "initial-backup",
+    )
+    api.xray_template = json.loads(config_path.read_text(encoding="utf-8"))
+    api.xray_config_path = config_path
+    deployment = FakeDeployment(tmp_path / "sing-box.json", b'{"initial":true}\n')
+    backups = FakeBackups(tmp_path / "backups")
+    helper = HelperAPI(
+        state_root,
+        deployment=deployment,
+        backups=backups,
+        xui_api=api,
+        xui_connection=fake_connection(),
+        poland_override_path=state_root / "local-override.json",
+        poland_config_path=tmp_path / "poland.json",
+        xray_config_path=config_path,
+        xray_key_runner=FakeKeyRunner(),
+        xray_test_runner=lambda arguments: "",
+    )
+    helper.latency.settings_store.sidecar = FakeLatencySidecar()
+
+    export = tmp_path / "cache"
+    write_sotaexport(export, fake_generation)
+    records = json.loads((export / "connection-list.json").read_text())
+    document = json.loads((export / "sing-box-outbounds.json").read_text())
+    for record, outbound in zip(records, document["outbounds"], strict=True):
+        record["gateways"] = [{"name": outbound["tag"], "address": record["listed_address"]}]
+
+    imported = helper.handle(request("generation.import", {
+        "connection_list": records,
+        "sing_box_outbounds": document,
+        "generation_id": "fresh-import",
+    }))
+
+    assert imported["ok"] is True
+    nodes = node_index(helper._snapshots("fresh-import"))
+    assert imported["result"]["unassigned_count"] == len(nodes)
+    catalog = helper._generation_layout_catalog("fresh-import")
+    assert [group["group_id"] for group in catalog["groups"]] == [
+        f"group-{index}" for index in range(1, 6)
+    ]
+    assert all(group["node_ids"] == [] for group in catalog["groups"])
+    assert all(group["selected_node_id"] is None for group in catalog["groups"])
+    assert {node["node_id"] for node in catalog["unassigned"]} == set(nodes)
+
+    applied = helper.handle(request("generation.apply", {
+        "generation_id": "fresh-import",
+        "expected_active_id": None,
+    }))
+    assert applied["ok"] is True
+    reassigned = helper.handle(request("group.update", {
+        "group_id": "group-2",
+        "node_ids": sorted(nodes)[:1],
+        "expected_active_id": "fresh-import",
+    }))
+    assert reassigned["ok"] is True
+    assert reassigned["result"]["group"]["node_ids"] == sorted(nodes)[:1]

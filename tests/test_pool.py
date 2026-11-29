@@ -1,0 +1,77 @@
+import json
+
+from sota_3xui_gateway.sources import SotaProvider
+from tests.conftest import make_snapshots, write_sotaexport
+from tests.test_helper_api import helper_setup, request
+
+
+def test_import_pool_is_unassigned_and_group_update_can_assign(helper_setup, tmp_path, monkeypatch):
+    helper, deployment, backups, api, *_ = helper_setup
+    export = tmp_path / "pool-export"
+    write_sotaexport(export, make_snapshots(revision="pool-r1"))
+    monkeypatch.setattr(
+        SotaProvider,
+        "load",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected network")),
+    )
+
+    imported = helper.handle(request("generation.import_pool", {
+        "connection_list": json.loads((export / "connection-list.json").read_text()),
+        "sing_box_outbounds": json.loads((export / "sing-box-outbounds.json").read_text()),
+        "pool_id": "pool-main",
+        "operation_id": "pool-import-1",
+    }))
+
+    assert imported["ok"] is True
+    assert imported["result"] == {
+        "pool_id": "pool-main",
+        "active_pool_id": "pool-main",
+        "active_generation_id": "generation-1",
+        "counts": {"nodes": 20, "countries": 20, "providers": ["sotaexport-cache"]},
+        "groups_created": 0,
+        "inbounds_created": 0,
+        "staged": True,
+    }
+    assert len(api.add_calls) == 5
+    assert deployment.restarts == []
+    listed = helper.handle(request("group.list"))
+    assert listed["result"]["pool"]["pool_id"] == "pool-main"
+    assert listed["result"]["pool"]["counts"]["nodes"] == 20
+    assert len(listed["result"]["unassigned"]) == 20
+    assert len(listed["result"]["groups"]) == 5
+    pool_node = listed["result"]["unassigned"][0]["node_id"]
+    assert listed["result"]["unassigned"][0]["address"].startswith("192.0.2.")
+
+    assigned = helper.handle(request("group.update", {
+        "group_id": "group-1",
+        "node_ids": [pool_node],
+        "expected_active_id": "generation-1",
+    }))
+    assert assigned["ok"] is True
+    assert assigned["result"]["group"]["selected_node_id"] == pool_node
+    assert listed["result"]["pool"]["counts"]["nodes"] == 20
+    assert helper.pool.latency_targets()[pool_node]["address"].startswith("192.0.2.")
+
+
+def test_import_pool_rejects_require_115_and_duplicate_tags(helper_setup, tmp_path):
+    helper = helper_setup[0]
+    export = tmp_path / "pool-export"
+    write_sotaexport(export, make_snapshots(revision="pool-r1"))
+    documents = {
+        "connection_list": json.loads((export / "connection-list.json").read_text()),
+        "sing_box_outbounds": json.loads((export / "sing-box-outbounds.json").read_text()),
+    }
+
+    rejected = helper.handle(request("generation.import_pool", {
+        **documents,
+        "require_115": True,
+    }))
+    assert rejected["error"]["code"] == "invalid_request"
+
+    documents["sing_box_outbounds"]["outbounds"].append(
+        documents["sing_box_outbounds"]["outbounds"][0]
+    )
+    duplicate = helper.handle(request("generation.import_pool", documents))
+    assert duplicate["error"]["code"] == "validation_failed"
+    assert helper.pool.active_id() is None
+    assert helper.handle(request("group.list"))["result"]["pool"] is None

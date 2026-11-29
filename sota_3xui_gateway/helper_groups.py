@@ -100,6 +100,22 @@ def default_layout(
     return result
 
 
+def empty_layout() -> list[dict[str, Any]]:
+    result = []
+    for index, group in enumerate(GROUPS):
+        result.append({
+            "group_id": group.group_id,
+            "display_name": group.group_id,
+            "listen": group.listen,
+            "port": group.port,
+            "public_port": 18500 + index + 1,
+            "node_ids": [],
+            **_auto_state(None),
+            "reality": None,
+        })
+    return result
+
+
 def unassigned_nodes(layout: Iterable[Mapping[str, Any]], nodes: Mapping[str, Any]) -> list[str]:
     assigned = {
         node_id for group in layout for node_id in group["node_ids"]
@@ -391,13 +407,20 @@ def render_dynamic_gateway(
     layout: list[dict[str, Any]],
     quarantine: Mapping[str, Any] | None = None,
     extra_nodes: Mapping[str, Any] | None = None,
+    pool_nodes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     ordered = tuple(snapshots)
-    nodes = {**node_index(ordered), **copy.deepcopy(dict(extra_nodes or {}))}
+    nodes = {**node_index(ordered), **copy.deepcopy(dict(extra_nodes or {})), **copy.deepcopy(dict(pool_nodes or {}))}
     validate_layout(layout, nodes)
     quarantine = quarantine or default_quarantine(ordered)
     validate_quarantine(quarantine, nodes)
     gateway, _ = build_gateway(ordered)
+    existing_tags = {
+        outbound.get("tag") for outbound in gateway["outbounds"] if isinstance(outbound, dict)
+    }
+    for node_id, node in (pool_nodes or {}).items():
+        if node_id not in existing_tags:
+            gateway["outbounds"].append(copy.deepcopy(node["outbound"]))
     static_selectors = {group.tag for group in GROUPS}
     static_selectors.update(
         country_selector_tag(group.group_id, country.country_id)
@@ -456,6 +479,27 @@ def render_dynamic_gateway(
         if nonempty else DIRECT_TAG
     )
     return gateway
+
+
+def remove_group_xray(config: Mapping[str, Any], group_id: str) -> dict[str, Any]:
+    result = copy.deepcopy(dict(config))
+    outbounds = result.get("outbounds")
+    routing = result.get("routing")
+    rules = routing.get("rules") if isinstance(routing, dict) else None
+    if not isinstance(outbounds, list) or not isinstance(rules, list):
+        raise HelperError("validation_failed")
+    tag = f"sota-{group_id}-xray"
+    result["outbounds"] = [
+        item for item in outbounds
+        if not (isinstance(item, dict) and item.get("tag") == tag)
+    ]
+    routing_result = copy.deepcopy(routing)
+    routing_result["rules"] = [
+        item for item in rules
+        if not (isinstance(item, dict) and item.get("outboundTag") == tag)
+    ]
+    result["routing"] = routing_result
+    return result
 
 
 def merge_new_group_xray(

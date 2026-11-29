@@ -9,7 +9,7 @@ XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
 SING_BOX_VERSION="1.12.12"
 SING_BOX_ARCHIVE_SHA256="7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f"
-PACKAGE_TAG="v1.0.6"
+PACKAGE_TAG="v1.0.7"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -110,9 +110,12 @@ for required in \
     sota_3xui_gateway/helper_server.py sota_3xui_gateway/helper_vless_latency.py \
     sota_3xui_gateway/broker.py sota_3xui_gateway/broker_render.py \
     sota_3xui_gateway/helper_broker.py \
+    sota_3xui_gateway/helper_pool.py sota_3xui_gateway/helper_device_lifecycle.py \
     deploy/sota-3xui-helper.service deploy/sota-3xui-helper.socket \
     deploy/sota-sing-box.service deploy/sota-xray-custom.service deploy/sota-xray-latency.service \
+    deploy/sota-device-idle.service devices/device_action.sh devices/device-idle.sh \
     sota_export_web/pyproject.toml sota_export_web/app/main.py sota_export_web/app/broker.py \
+    sota_export_web/app/devices.py \
     sota_export_web/app/admin.py sota_export_web/app/static/index.html \
     sota_export_web/deploy/sota-export-web.service \
     sota_export_web/deploy/install_public.sh; do
@@ -549,7 +552,7 @@ if [[ $SOTA_ADMIN_INSTALL == 1 ]]; then
     ADMIN_SOURCE="$SOURCE_DIR/sota_export_web"
     ADMIN_INSTALLER="$ADMIN_SOURCE/deploy/install_public.sh"
     for required in \
-        pyproject.toml app/main.py app/admin.py app/broker.py app/security.py app/device.py \
+        pyproject.toml app/main.py app/admin.py app/broker.py app/devices.py app/security.py app/device.py \
         app/static/index.html deploy/sota-export-web.service deploy/install_public.sh; do
         [[ -f $ADMIN_SOURCE/$required && ! -L $ADMIN_SOURCE/$required ]] || die "Checked Sota Control source is missing $required"
     done

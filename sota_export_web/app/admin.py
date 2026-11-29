@@ -6,11 +6,12 @@ import uuid
 import zipfile
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Literal
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
+from .devices import provision_device
 from .helper_client import HelperClient, HelperError, HelperUnavailable, PROTOCOL_VERSION
 from .security import SESSION_COOKIE
 
@@ -44,12 +45,12 @@ class ActiveGenerationRequest(RequiredOperationRequest):
 
 class ImportRequest(OperationRequest):
     job_id: str = Field(min_length=1, max_length=128)
-    require_115: StrictBool = False
+    pool_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ApplyRequest(OperationRequest):
     generation_id: str = Field(min_length=1, max_length=128)
-    expected_active_id: str = Field(min_length=1, max_length=128)
+    expected_active_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RollbackRequest(OperationRequest):
@@ -66,11 +67,31 @@ class SelectionRequest(OperationRequest):
 
 class GroupCreateRequest(RequiredOperationRequest):
     display_name: str = Field(min_length=1, max_length=128)
+    create_device: StrictBool = True
+    country_id: str | None = Field(default=None, min_length=1, max_length=64)
+    access_key: str | None = Field(default=None, min_length=8, max_length=2048)
 
     @field_validator("display_name")
     @classmethod
     def valid_display_name(cls, value: str) -> str:
         return _display_name(value)
+
+    @field_validator("country_id")
+    @classmethod
+    def valid_country(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value or any(ord(character) < 32 or ord(character) == 127 for character in value):
+            raise ValueError("Invalid country")
+        return value
+
+    @field_validator("access_key")
+    @classmethod
+    def valid_secret(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"\S+", value):
+            raise ValueError("Invalid access key")
+        return value
 
 
 class GroupUpdateRequest(RequiredOperationRequest):
@@ -98,6 +119,18 @@ class GroupUpdateRequest(RequiredOperationRequest):
             not node_id or len(node_id) > 1024 for node_id in value
         ):
             raise ValueError("Invalid node list")
+        return value
+
+
+class GroupDeleteRequest(RequiredOperationRequest):
+    expected_active_id: str = Field(min_length=1, max_length=128)
+    confirm: StrictBool
+
+    @field_validator("confirm")
+    @classmethod
+    def confirmed(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("Confirmation required")
         return value
 
 
@@ -244,34 +277,18 @@ def _proxy_url(value: str) -> str:
         port = parsed.port
         host = parsed.hostname
         if (
-            not host
+            parsed.scheme != "vless"
+            or not host
             or port is None
             or not 1 <= port <= 65535
             or len(host) > 253
             or any(character in host for character in "/?#@")
-        ):
-            raise ValueError("Invalid proxy URL")
-        if parsed.scheme == "vless":
-            if (
-                not parsed.username
-                or parsed.password
-                or parsed.path not in {"", "/"}
-            ):
-                raise ValueError("Invalid proxy URL")
-            uuid.UUID(parsed.username)
-            return value
-        username = unquote(parsed.username or "")
-        password = unquote(parsed.password or "")
-        if (
-            parsed.scheme != "socks5"
+            or not parsed.username
+            or parsed.password
             or parsed.path not in {"", "/"}
-            or parsed.query
-            or parsed.fragment
-            or len(username.encode("utf-8")) > 255
-            or len(password.encode("utf-8")) > 255
-            or (password and not username)
         ):
             raise ValueError("Invalid proxy URL")
+        uuid.UUID(parsed.username)
     except (ValueError, UnicodeError):
         raise ValueError("Invalid proxy URL") from None
     return value
@@ -284,6 +301,17 @@ def _fields(value: Any, names: tuple[str, ...]) -> dict[str, Any]:
 
 def _counts(value: Any) -> dict[str, Any]:
     return _fields(value, ("groups", "countries", "vless", "providers"))
+
+
+def _pool(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    return _fields(value, ("pool_id",)) | {
+        "counts": _fields(
+            value.get("counts") if isinstance(value, dict) else None,
+            ("nodes", "countries", "providers"),
+        )
+    }
 
 
 def _poland_override(value: Any) -> dict[str, Any]:
@@ -495,7 +523,7 @@ def _proxy_metadata(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict) or type(value.get("configured")) is not bool:
         raise HelperError("protocol_error")
     scheme = value.get("scheme")
-    if scheme not in {None, "socks5", "vless"}:
+    if scheme not in {None, "vless"}:
         raise HelperError("protocol_error")
     return {"configured": value["configured"], "scheme": scheme}
 
@@ -545,6 +573,7 @@ def _catalog(value: dict[str, Any]) -> dict[str, Any]:
             )
     return _fields(value, ("active_generation_id",)) | {
         "route_mode": _route_mode(value.get("route_mode")),
+        "pool": _pool(value.get("pool")),
         "selections": _selections(value.get("selections")),
         "generations": generations,
     }
@@ -610,7 +639,8 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         return _catalog(value)
     if method == "group.list":
         return _fields(value, ("active_generation_id",)) | {
-            "route_mode": _route_mode(value.get("route_mode"))
+            "route_mode": _route_mode(value.get("route_mode")),
+            "pool": _pool(value.get("pool")),
         } | _layout_catalog(value)
     if method == "group.create":
         return _fields(value, ("changed", "backup_id")) | {"group": _group(value.get("group"))}
@@ -618,10 +648,24 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         return _fields(value, ("unassigned_node_ids", "changed", "backup_id")) | {
             "group": _group(value.get("group"))
         }
+    if method == "group.delete":
+        result = _fields(value, ("group_id", "unassigned_node_ids", "changed", "backup_id"))
+        device = value.get("device")
+        if device is not None:
+            result["device"] = _fields(device, ("device_id", "deleted"))
+        return result
     if method == "group.auto_enable_all":
         return _fields(value, ("active_generation_id", "group_ids", "changed", "backup_id"))
     if method == "inbound.sync_dynamic_routes":
         return _fields(value, ("synced", "changed", "backup_id"))
+    if method == "generation.import_pool":
+        counts = _fields(value.get("counts"), ("nodes", "countries", "providers"))
+        return _fields(value, ("pool_id", "active_pool_id", "active_generation_id", "staged")) | {
+            "counts": counts,
+            "countries": counts.get("countries", 0),
+            "groups_created": 0,
+            "inbounds_created": 0,
+        }
     if method == "generation.import":
         return _fields(value, ("generation_id", "staged", "active_generation_id")) | {
             "counts": _counts(value.get("counts"))
@@ -776,7 +820,24 @@ async def groups(request: Request):
 
 @router.post("/groups")
 async def create_group(payload: GroupCreateRequest, request: Request):
-    return await _call(request, "group.create", payload.model_dump())
+    result = await _call(
+        request,
+        "group.create",
+        {
+            "display_name": payload.display_name,
+            "operation_id": payload.operation_id,
+        },
+    )
+    if payload.create_device:
+        provision = await provision_device(
+            request,
+            group_id=result["group"]["group_id"],
+            country_id=payload.country_id or payload.display_name,
+            operation_id=f"{payload.operation_id}:provision"[:128],
+            access_key=payload.access_key,
+        )
+        result["device"] = provision["device"]
+    return result
 
 
 @router.patch("/groups/{group_id}")
@@ -785,6 +846,15 @@ async def update_group(group_id: str, payload: GroupUpdateRequest, request: Requ
         request,
         "group.update",
         {"group_id": _valid_group_id(group_id), **payload.model_dump(exclude_none=True)},
+    )
+
+
+@router.delete("/groups/{group_id}")
+async def delete_group(group_id: str, payload: GroupDeleteRequest, request: Request):
+    return await _call(
+        request,
+        "group.delete",
+        {"group_id": _valid_group_id(group_id), **payload.model_dump()},
     )
 
 
@@ -808,19 +878,25 @@ async def import_upstream(payload: ImportRequest, request: Request):
     connection_list, sing_box_outbounds = _import_documents(job.archive)
     return await _call(
         request,
-        "generation.import",
+        "generation.import_pool",
         {
             "connection_list": connection_list,
             "sing_box_outbounds": sing_box_outbounds,
-            "require_115": payload.require_115,
-            **payload.model_dump(include={"operation_id"}, exclude_none=True),
+            **payload.model_dump(include={"pool_id", "operation_id"}, exclude_none=True),
         },
     )
 
 
 @router.post("/upstream/apply")
 async def apply_upstream(payload: ApplyRequest, request: Request):
-    return await _call(request, "generation.apply", payload.model_dump(exclude_none=True))
+    return await _call(
+        request,
+        "generation.apply",
+        {
+            **payload.model_dump(exclude_none=True),
+            "expected_active_id": payload.expected_active_id,
+        },
+    )
 
 
 @router.post("/upstream/rollback")

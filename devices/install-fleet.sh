@@ -27,7 +27,7 @@ source /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || fail ubuntu_2404_required
 
 source "$SOURCE_DIR/common.sh"
-require_runtime_resources
+require_runtime_resources 128
 install -d -m 0700 "$INSTALL_DIR"
 INSTALL_DIR=$(cd -- "$INSTALL_DIR" && pwd)
 disk_free_mb=$(df -Pm "$INSTALL_DIR" | awk 'NR == 2 {print $4}')
@@ -48,7 +48,7 @@ require_docker
 docker info >/dev/null 2>&1 || fail docker_daemon_unavailable
 
 if [[ "$SOURCE_DIR" != "$INSTALL_DIR" ]]; then
-    for file in provision.sh common.sh create.sh start.sh stop.sh status.sh recreate.sh fleet.sh install-fleet.sh entrypoint.sh verify-image.sh; do
+    for file in provision.sh common.sh create.sh start.sh stop.sh status.sh recreate.sh fleet.sh device_action.sh device-idle.sh install-fleet.sh entrypoint.sh verify-image.sh; do
         install -m 0755 "$SOURCE_DIR/$file" "$INSTALL_DIR/$file"
     done
     for file in Dockerfile compose.yaml .dockerignore; do

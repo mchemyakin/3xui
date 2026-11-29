@@ -46,7 +46,7 @@ def managed_group_for_remark(remark: Any) -> str | None:
         return remark
     if isinstance(remark, str) and remark.startswith(MANAGED_REMARK_PREFIX):
         group_id = remark[len(MANAGED_REMARK_PREFIX):]
-        if group_id in GROUP_BY_ID:
+        if re.fullmatch(r"group-[1-9][0-9]*", group_id):
             return group_id
     return None
 

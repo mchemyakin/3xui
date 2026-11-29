@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from .cli import load_staged_generation
 from .helper_sanitize import HelperError
-from .helper_socks5 import ProxyError, Socks5Connector, TargetConnectError, parse_socks5_url
+from .helper_socks5 import ProxyError, Socks5Connector, TargetConnectError
 from .helper_vless_latency import (
     VlessLatencySidecar,
     local_socks_proxy,
@@ -384,6 +384,24 @@ class LatencySettingsStore:
                 raise HelperError("internal_error")
         document["interval_min_seconds"] = document[f"{route}_interval_min_seconds"]
         document["interval_max_seconds"] = document[f"{route}_interval_max_seconds"]
+        if document["proxy_scheme"] == "socks5":
+            return self._migrate_socks5(document)
+        return document
+
+    def _migrate_socks5(self, document: dict[str, Any]) -> dict[str, Any]:
+        try:
+            self.sidecar.stop()
+            self.secret_path.unlink(missing_ok=True)
+        except OSError:
+            raise HelperError("deployment_failed") from None
+        document["route_mode"] = "direct"
+        document["profile_fingerprint"] = DIRECT_PROFILE_FINGERPRINT
+        document["proxy_configured"] = False
+        document["proxy_scheme"] = None
+        document["proxy_fingerprint"] = None
+        document["fallback_active"] = False
+        document["last_proxy_error"] = None
+        _atomic_write(self.manifest_path, _json_bytes(document))
         return document
 
     def _secret_document(self) -> dict[str, Any]:
@@ -423,10 +441,7 @@ class LatencySettingsStore:
         settings = self.load()
         if not settings["proxy_configured"]:
             return None
-        document = self._secret_document()
-        if settings["proxy_scheme"] == "vless":
-            return local_socks_proxy(self.local_auth())
-        return parse_socks5_url(document["proxy_url"])
+        return local_socks_proxy(self.local_auth())
 
     def dto(self) -> dict[str, Any]:
         settings = self.load()
@@ -517,14 +532,11 @@ class LatencySettingsStore:
                 scheme = urllib.parse.urlsplit(proxy_url).scheme
             except (TypeError, ValueError):
                 raise HelperError("invalid_request") from None
-            if scheme not in {"socks5", "vless"}:
+            if scheme != "vless":
                 raise HelperError("invalid_request")
-            if scheme == "socks5":
-                parse_socks5_url(proxy_url)
-            else:
-                render_vless_latency_config(
-                    proxy_url, {"username": "validation", "password": "validation"}
-                )
+            render_vless_latency_config(
+                proxy_url, {"username": "validation", "password": "validation"}
+            )
             route_mode = "proxy"
             proxy_configured = True
             proxy_scheme = scheme

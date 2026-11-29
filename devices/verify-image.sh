@@ -8,6 +8,7 @@ set -euo pipefail
 [[ -x /usr/bin/dbus-daemon ]]
 [[ -x /usr/bin/gnome-keyring-daemon ]]
 [[ -x /usr/bin/openbox ]]
+[[ -x /usr/bin/tesseract ]]
 [[ ! -s /etc/machine-id ]]
 [[ ! -s /var/lib/dbus/machine-id ]]
 [[ ! -e /etc/systemd/system/multi-user.target.wants/sota-connect.service ]]

@@ -10,7 +10,7 @@ fi
 
 action=$1
 device=$2
-[[ "$device" =~ ^group-[1-5]$ ]] || {
+[[ "$device" =~ ^group-[1-9][0-9]*$ ]] || {
     printf 'error=invalid_device_id\n' >&2
     exit 1
 }

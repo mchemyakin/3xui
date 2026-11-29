@@ -2,67 +2,52 @@
 
 ## Текущее состояние
 
-- Сервер: production host (sanitized), Ubuntu 24.04, swap 3G.
-- Helper broker и web115 с broker UI развёрнуты.
-- Все пять official Docker devices active/bound: `sota-device-group-1` … `sota-device-group-5`.
-- Созданы пять managed VLESS REALITY inbounds `18501–18505` с target `www.google.com:443` и persistent keypairs.
-- Core clients не создавались. Обычные XUI clients остаются пустыми, кроме отдельного disabled broker pilot client в group4.
-- Sota exports/login/probes не выполнялись.
+- Сервер: production host (sanitized).
+- Root-only backup latency settings создан в `/root/sota-latency-backups/<backup-id>`; точный id не публикуется.
+- Helper pool+VLESS-only и web patch активны. Sota export state/generation не изменялись; подтверждено SHA-256 `active.json`.
+- Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
-## Broker pilot
+## Pool workflow и UI
 
-- External server: sanitized external broker identity.
-- Pilot client: только group4, `limit_ip=1`, тестовый traffic limit и expiry, UUID/subId стабильны.
-- В groups1/2/3/5 attachments не создавались.
-- Token scope: только group4 и `raw`, `xray.json`, `sing-box.json`; public `vless.txt` является alias для `raw`.
-- Raw token не выводился, не записывался в логи или документацию; helper хранит только digest.
+- Pool import выполнен offline из уже существующего sanitized generation; access key и pool secrets не публикуются.
+- Large list UI включает server-side pagination, country/status/latency filters, search и сохранение selection; идентификаторы upstream credentials в DTO не попадают.
+- Device lifecycle/idle действия fail-closed и не запускают периодические network probes.
+- Sota export HTTP 408 на этапе profile обрабатывается как blocked без retry, ZIP/pool import и Sota login не выполнялись.
+- Broker admin mutation exemption ограничен authenticated admin route; public broker exports продолжают требовать scoped Bearer token и revocation checks.
 
-## Formats
+## VLESS latency transport
 
-Все public Bearer HTTPS downloads успешны:
+- Явно предоставленный VLESS использован только для latency transport; URL, UUID, ключи и local auth не выводились.
+- `latency.settings_set` выполнен через secure SSH stdin.
+- `route_mode=proxy`, `scheme=vless`, `fallback_active=false`.
+- `sota-xray-latency`: active; sidecar `configured=true`, `state=running`.
+- Xray static check: passed.
+- Loopback `127.0.0.1:13080` с обязательной аутентификацией подтверждён без внешнего CONNECT.
+- Public `13080` listener отсутствует; freedom, URLTest и Observatory отсутствуют.
+- Config и proxy secret: `0600`.
 
-- `raw`: HTTP 200, одна VLESS-конфигурация group4, public port `18504`.
-- `vless.txt`: HTTP 200, содержимое совпадает с `raw`.
-- `xray.json`: HTTP 200, ровно один group4 outbound, static Xray check пройден.
-- `sing-box.json`: HTTP 200, ровно один group4 outbound, static sing-box check пройден.
+## Единственный real pass
 
-Проверены production endpoint и REALITY/SNI/public key/short ID/flow/UUID без публикации значений. Файлы не содержат upstream Sota UUID, HWID, private keys, selector, URLTest или Observatory. Секреты и тела не публикуются.
-
-## Единственный E2E
-
-- Маршрут: downloaded broker config → public VPS `18504` → group4 official Docker HWID → HTTPS IP-echo.
-- `curl_attempts=1`, `curl_exit=0`, `HTTP=200`, `matches_vps=false`.
-- Повторного VLESS test не было. Temporary configs/processes удалены.
-
-## Revocation
-
-- Token revoked; exact revoked raw token получает `403` на public export.
-- Client disabled в XUI; broker metadata приведена к фактическому `enabled=false`.
-- Все tokens revoked, attachments других groups не изменялись.
-- External server сохранён без publication identity; активных pilot clients нет.
+- Operation: `x2-latency-real-v1`.
+- `status=success`.
+- `tested=116`, `succeeded=116`, `failed=0`.
+- `fallback_from_proxy=false`, `fallback_active=false`, `proxy_error_stage=null`.
+- Retry и дополнительный direct pass не выполнялись.
+- Scheduler: `in_progress=false`, следующий run назначен в будущем на момент проверки; точное время не публикуется.
+- Cache: `generation_count=1`, `node_count=116`, `last_success_count=116`, `active_target_count=115`.
+- Failed units: `0`.
+- VLESS material и access key в журналах не обнаружены.
 
 ## Проверки
 
-- Local helper после quota/digest fixes: **262 passed, 2 skipped**.
-- Server helper после fixes: **264 passed**.
-- Local web: **115 passed, 3 skipped, 1 warning**.
-- Server web: **118 passed, 1 warning**.
-- `x-ui`, web, helper/socket, sing-box и `sota-xray-latency` active.
-- `sota-xray-custom` inactive по назначению.
-- Failed units: `0`.
-- Journal не содержит Bearer/VLESS URLs; raw tokens в chat/tool output не выводились.
+- Helper: **294 passed**.
+- Web: **155 passed, 3 skipped** локально и **158 passed** в Linux CI; одно существующее StarletteDeprecationWarning.
+- External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.6`.
-- Commit subject: `Add broker config delivery`.
-- Source asset: `3xui-1.0.6-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata, не в исходном HANDOFF.
-
-## Backup
-
-- Root-only backup создан до broker mutations в `/root/sota-fleet-backups/<backup-id>`; точный id не публикуется.
-- Включает XUI/helper/web/latency state и consistent SQLite DB.
-- Дополнительные sanitized results сохранены в том же backup-каталоге: formats, E2E и revocation.
-- Приватные архивы и их содержимое не публиковать.
+- Version: `v1.0.7`.
+- Commit subject: `Add Sota server pool workflow`.
+- Source asset: `3xui-1.0.7-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

@@ -10,7 +10,7 @@ const modalRoot = document.querySelector("#modal-root");
 const routeMeta = {
   dashboard: { title: "Обзор", kicker: "Центр управления", description: "Состояние инфраструктуры и активной конфигурации." },
   groups: { title: "Группы", kicker: "Единый центр управления", description: "Generations, экспорт, узлы и автоматический выбор." },
-  servers: { title: "Серверы", kicker: "Broker выдача", description: "External servers, broker clients, tokens и HTTPS exports." },
+  servers: { title: "Ключи для панелей", kicker: "Ключи доступа", description: "Панели, broker clients, tokens и HTTPS exports." },
   custom: { title: "Custom upstreams", kicker: "Xray custom nodes", description: "VLESS import, transport, адреса и управление custom upstreams." },
   latency: { title: "Замеры", kicker: "Latency control", description: "Status, schedule, Direct/proxy routes и ручной TCP pass." },
   backups: { title: "Резервные копии", kicker: "Восстановление", description: "Список копий, даты, размеры и создание вручную." },
@@ -18,7 +18,8 @@ const routeMeta = {
 };
 
 const operationIds = new Map();
-const oneTimeOperationPaths = new Set(["/api/admin/latency/settings", "/api/admin/custom"]);
+const oneTimeOperationPaths = new Set(["/api/admin/latency/settings", "/api/admin/custom", "/api/admin/groups", "/api/admin/devices/provision"]);
+const deviceLoginPath = /^\/api\/admin\/devices\/[^/]+\/login$/;
 const state = {
   csrfToken: null,
   routeVersion: 0,
@@ -37,6 +38,8 @@ const state = {
   customById: new Map(),
   brokerRawToken: null,
   brokerRawTokenExport: null,
+  devices: [],
+  preferredDeviceServers: new Map(),
 };
 const numberFormat = new Intl.NumberFormat("ru-RU");
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -103,7 +106,7 @@ function makeBadge(text, tone = "neutral", withIcon = null) {
 }
 
 function proxySchemeLabel(scheme) {
-  return scheme === "vless" ? "VLESS" : "SOCKS5";
+  return "VLESS";
 }
 
 function routeModeBadge(routeMode, fallbackActive = false, scheme = null) {
@@ -143,6 +146,7 @@ function responseError(response, payload) {
   if (response.status === 422) return new ApiError("Проверьте правильность заполненных полей.", response.status, code);
   if (response.status === 403) return new ApiError("Сессия истекла или запрос отклонён. Обновите страницу.", response.status, code);
   if (response.status === 404) return new ApiError("Запрошенные данные больше не найдены. Обновите страницу.", response.status, code);
+  if (response.status === 408) return new ApiError("Каталог не получен (408). Проверьте helper и повторите действие вручную; автоматического retry нет.", response.status, code);
   if (response.status === 409) return new ApiError("Действие конфликтует с текущим состоянием. Обновите данные.", response.status, code);
   if (response.status === 429) return new ApiError("Сервис ограничил запросы. Автоматическое повторение отключено.", response.status, code);
   if (response.status >= 500) return new ApiError("Сервер не выполнил запрос. Автоматическое повторение отключено.", response.status, code);
@@ -160,7 +164,7 @@ async function api(path, options = {}) {
     headers["Content-Type"] = "application/json";
     headers["X-CSRF-Token"] = state.csrfToken;
     if (path.startsWith("/api/admin/")) {
-      if (oneTimeOperationPaths.has(path)) {
+      if (oneTimeOperationPaths.has(path) || deviceLoginPath.test(path)) {
         requestBody = { ...requestBody, operation_id: crypto.randomUUID() };
       } else {
         operationKey = `${method} ${path} ${JSON.stringify(requestBody)}`;
@@ -170,15 +174,30 @@ async function api(path, options = {}) {
     }
   }
   let response;
-  try {
-    response = await fetch(path, {
-      method,
-      headers,
-      credentials: "same-origin",
-      body: mutating ? JSON.stringify(requestBody) : undefined,
-    });
-  } catch {
-    throw new ApiError("Нет связи с сервером. Проверьте соединение и повторите действие вручную.");
+  let renewed = false;
+  for (;;) {
+    try {
+      response = await fetch(path, {
+        method,
+        headers,
+        credentials: "same-origin",
+        body: mutating ? JSON.stringify(requestBody) : undefined,
+      });
+    } catch {
+      throw new ApiError("Нет связи с сервером. Проверьте соединение и повторите действие вручную.");
+    }
+    if (response.status === 403 && mutating && !renewed) {
+      renewed = true;
+      state.csrfToken = null;
+      try {
+        await ensureSession();
+      } catch {
+        break;
+      }
+      headers["X-CSRF-Token"] = state.csrfToken;
+      continue;
+    }
+    break;
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
@@ -348,6 +367,86 @@ function showConfirm({ title, description, target = null, confirmLabel = "Под
   });
 }
 
+async function toggleDashboardDevice(device, button) {
+  if (device.authenticated !== true || !device.server) return;
+  await withPending(button, async () => {
+    try {
+      if (device.connected === true) {
+        await api(`/api/admin/devices/${encodeURIComponent(device.device_id)}/disconnect`, { method: "POST", body: {} });
+        await api(`/api/admin/devices/${encodeURIComponent(device.device_id)}/stop`, { method: "POST", body: {} });
+        showToast("Device отключён и остановлен.", "success");
+      } else {
+        await api(`/api/admin/devices/${encodeURIComponent(device.device_id)}/start`, { method: "POST", body: {} });
+        await api(`/api/admin/devices/${encodeURIComponent(device.device_id)}/connect`, {
+          method: "POST",
+          body: { server: device.server, confirm: true },
+        });
+        showToast("Device запущен и подключён к сохранённому server.", "success");
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Device action не выполнен.", "error");
+    }
+    await renderRoute();
+  });
+}
+
+async function checkDashboardDevice(device, button) {
+  if (device.connected !== true) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/devices/${encodeURIComponent(device.device_id)}/check`, { method: "POST", body: {} });
+      showToast("last_check обновлён; device.list перезагружен.", "success");
+      await renderRoute();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Не удалось обновить пинг.", "error");
+    }
+  });
+}
+
+function renderDashboardDevices(devices, loadError = null) {
+  const section = dom("section", { className: "section" },
+    sectionHeading("Sota devices", "Простое управление: running, connected, server, proxy и last ping."));
+  if (loadError) {
+    section.append(dom("div", { className: "notice danger", attrs: { role: "alert" } }, icon("alert"),
+      dom("div", {}, dom("strong", { text: "Не удалось загрузить device.list" }), dom("p", { text: loadError.message }))));
+    return section;
+  }
+  if (!devices.length) {
+    section.append(dom("div", { className: "card" }, emptyState("Devices не найдены", "Создайте device в Groups, затем вернитесь к Dashboard.", "server")));
+    return section;
+  }
+  section.append(dom("div", { className: "dashboard-devices" }, devices.map((device) => {
+    const connected = device.connected === true;
+    const toggle = makeButton("Включить/Выключить", { icon: "power", variant: connected ? "danger" : "primary", small: true });
+    const allowed = device.authenticated === true && Boolean(device.server);
+    toggle.disabled = !allowed;
+    if (!allowed) toggle.title = "Сначала активируйте HWID и выберите сервер в Groups";
+    toggle.addEventListener("click", () => toggleDashboardDevice(device, toggle));
+    const check = makeButton("Обновить пинг", { icon: "refresh", variant: "secondary", small: true });
+    check.disabled = !connected;
+    check.title = connected ? "Один device.check" : "Ping доступен только при connected";
+    check.addEventListener("click", () => checkDashboardDevice(device, check));
+    const lastCheck = device.last_check;
+    const checkText = lastCheck
+      ? `${lastCheck.ok === true ? "ok" : "error"} · HTTP ${lastCheck.http_status ?? "—"} · ${lastCheck.latency_ms ?? "—"} ms · ${lastCheck.stage || "—"}`
+      : "Нет данных";
+    return dom("article", { className: "card dashboard-device-card" },
+      dom("div", { className: "dashboard-device-top" },
+        dom("strong", { text: device.device_id }),
+        dom("div", { className: "server-badges" },
+          makeBadge(device.running ? "running" : "stopped", device.running ? "success" : "neutral"),
+          makeBadge(connected ? "connected" : "disconnected", connected ? "success" : "warning"))),
+      dom("dl", { className: "definition-list" },
+        dom("div", {}, dom("dt", { text: "Server" }), dom("dd", { className: "code", text: device.server || "—" })),
+        dom("div", {}, dom("dt", { text: "Proxy" }), dom("dd", { className: "code", text: device.proxy || "—" })),
+        dom("div", {}, dom("dt", { text: "Auto-stop" }), dom("dd", { text: device.auto_stop === true ? `${idleMinutesFromSeconds(device.idle_seconds) || 15} мин` : "off" })),
+        dom("div", {}, dom("dt", { text: "Last ping" }), dom("dd", { text: checkText }))),
+      !allowed ? dom("p", { className: "field-hint", text: "Сначала активируйте HWID и выберите сервер в Groups" }) : null,
+      dom("div", { className: "button-group" }, toggle, check));
+  })));
+  return section;
+}
+
 async function renderDashboard(version) {
   let payload;
   try {
@@ -367,6 +466,15 @@ async function renderDashboard(version) {
     return;
   }
   const status = payload.status;
+  let devices = [];
+  let devicesError = null;
+  try {
+    const devicePayload = await api("/api/admin/devices");
+    devices = Array.isArray(devicePayload.devices) ? devicePayload.devices : [];
+  } catch (error) {
+    devicesError = error;
+  }
+  if (version !== state.routeVersion) return;
   const counts = status.counts || {};
   const serviceNames = { "x-ui": "3x-ui", "sota-sing-box": "sing-box" };
   const serviceRows = Object.entries(serviceNames).map(([id, name]) => {
@@ -399,6 +507,7 @@ async function renderDashboard(version) {
       dom("article", { className: "card" },
         dom("div", { className: "card-heading" }, dom("div", {}, dom("h2", { text: "Службы" }), dom("p", { text: "Текущее состояние по данным helper" })), icon("server")),
         dom("div", { className: "service-list" }, serviceRows))),
+    renderDashboardDevices(devices, devicesError),
   ));
 }
 
@@ -837,7 +946,7 @@ function renderGenerationControls(catalog, generation, active) {
   section.append(dom("div", { className: "generation-list" }, cards));
   if (!generation) return section;
   const apply = makeButton("Применить staged", { icon: "check", variant: "primary" });
-  apply.disabled = active || !catalog.active_generation_id;
+  apply.disabled = active;
   const rollback = makeButton("Откатить active", { icon: "refresh", variant: "secondary" });
   rollback.disabled = !catalog.active_generation_id;
   apply.addEventListener("click", async () => {
@@ -918,15 +1027,206 @@ function autoSwitchReason(reason) {
   return reason ? reasons[reason] || String(reason) : "Переключений не было";
 }
 
+function clearDeviceAccessKeys() {
+  for (const input of document.querySelectorAll(".device-access-key, #new-group-access-key")) input.value = "";
+}
+
+function deviceCatalogEntries(generation) {
+  const entries = new Map();
+  for (const group of Array.isArray(generation?.groups) ? generation.groups : []) {
+    for (const country of Array.isArray(group.countries) ? group.countries : []) {
+      for (const server of Array.isArray(country.servers) ? country.servers : []) {
+        const tag = server.tag || server.node_id;
+        if (tag) entries.set(tag, { tag, countryId: country.country_id || "", countryName: country.display_name || country.country_id || "—" });
+      }
+    }
+  }
+  return [...entries.values()];
+}
+
+function idleMinutesFromSeconds(seconds) {
+  if (seconds === null || seconds === undefined) return 15;
+  const value = Number(seconds);
+  return Number.isFinite(value) && value > 0 ? Math.round(value / 60) : 0;
+}
+
+function idleSecondsFromMinutes(minutes) {
+  return Math.round(Number(minutes) * 60);
+}
+
+async function saveDeviceIdle(group, enabledInput, minutesInput, button) {
+  const enabled = enabledInput.checked;
+  const minutes = Number(minutesInput.value);
+  if (enabled && (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080)) {
+    showToast("Укажите minutes от 1 до 10080; 0 отключает auto-stop.", "error");
+    minutesInput.focus();
+    return;
+  }
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/devices/${encodeURIComponent(group.group_id)}/idle`, {
+        method: "POST",
+        body: { auto_stop: enabled, idle_seconds: enabled ? idleSecondsFromMinutes(minutes) : 0 },
+      });
+      showToast("Auto-stop настройка сохранена без изменения running state. HWID сохраняется.", "success");
+      await renderRoute();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Не удалось сохранить auto-stop.", "error");
+    }
+  });
+}
+
+function renderDevicePanel(group, generation, device) {
+  const current = device || {
+    running: false,
+    authenticated: false,
+    connected: false,
+    proxy: null,
+    server: null,
+    country_id: null,
+    last_check: null,
+  };
+  const access = dom("input", {
+    className: "device-access-key key-input",
+    attrs: { id: `device-key-${group.group_id}`, type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: 2048, placeholder: "Sota access key / Device ID" },
+  });
+  const country = dom("input", {
+    className: "device-country",
+    attrs: { id: `device-country-${group.group_id}`, type: "text", maxlength: 64, autocomplete: "off", placeholder: "country_id" },
+    props: { value: current.country_id || "" },
+  });
+  const server = dom("input", {
+    className: "device-server code",
+    attrs: { id: `device-server-${group.group_id}`, type: "text", maxlength: 128, autocomplete: "off", placeholder: "Exact server", required: false, list: `device-server-list-${group.group_id}` },
+    props: { value: state.preferredDeviceServers.get(group.group_id) || current.server || "" },
+  });
+  const list = dom("datalist", { attrs: { id: `device-server-list-${group.group_id}` } });
+  const entries = deviceCatalogEntries(generation);
+  const updateOptions = () => {
+    const filter = country.value.trim().toLocaleLowerCase("ru-RU");
+    list.replaceChildren();
+    for (const entry of entries.filter((item) => !filter || item.countryId.toLocaleLowerCase("ru-RU") === filter)) {
+      list.append(dom("option", { attrs: { value: entry.tag, label: `${entry.countryName} · ${entry.tag}` } }));
+    }
+  };
+  country.addEventListener("input", updateOptions);
+  updateOptions();
+  const lastCheck = current.last_check || null;
+  const status = dom("div", { className: "device-status" },
+    makeBadge(current.running ? "running" : "stopped", current.running ? "success" : "neutral"),
+    makeBadge(current.authenticated ? "authenticated" : "not authenticated", current.authenticated ? "success" : "warning"),
+    makeBadge(current.connected ? "connected" : "disconnected", current.connected ? "success" : "neutral"),
+    makeBadge(`proxy: ${current.proxy || "—"}`, "neutral"),
+    makeBadge(`server: ${current.server || "—"}`, "neutral"));
+  const start = makeButton("Start", { icon: "power", variant: "secondary", small: true });
+  const stop = makeButton("Stop", { icon: "power", variant: "danger", small: true });
+  const login = makeButton("Login / Активировать HWID", { icon: "check", variant: "primary", small: true });
+  const connect = makeButton("Connect", { icon: "import", variant: "primary", small: true });
+  const disconnect = makeButton("Disconnect", { icon: "close", variant: "danger", small: true });
+  const check = makeButton("Обновить пинг", { icon: "refresh", variant: "secondary", small: true });
+  start.disabled = current.running === true;
+  stop.disabled = current.running !== true;
+  login.disabled = current.authenticated === true;
+  connect.disabled = current.connected === true;
+  disconnect.disabled = current.connected !== true;
+  const run = (action, button, body, options = {}) => runDeviceAction(group, action, button, body, { ...options, accessInput: access });
+  start.addEventListener("click", () => run("start", start, {}, { success: "Container запущен без auto login/connect." }));
+  stop.addEventListener("click", () => run("stop", stop, {}, { confirmTitle: "Остановить Sota device?", success: "Sota device остановлен." }));
+  login.addEventListener("click", () => {
+    const body = {};
+    if (access.value.trim()) body.access_key = access.value.trim();
+    run("login", login, body, { clearKey: true, success: "Login выполнен. Теперь можно выбрать exact server для Connect." });
+  });
+  connect.addEventListener("click", () => {
+    const exactServer = server.value.trim();
+    const allowed = new Set(entries.map((entry) => entry.tag));
+    if (!allowed.has(exactServer)) {
+      showToast("Выберите exact server из catalog datalist.", "error");
+      server.focus();
+      return;
+    }
+    run("connect", connect, { server: exactServer, confirm: true }, { confirmTitle: `Connect к ${exactServer}?`, success: `Device подключён к ${exactServer}.` });
+  });
+  disconnect.addEventListener("click", () => run("disconnect", disconnect, {}, { confirmTitle: "Disconnect Sota device?", success: "Device отключён." }));
+  check.addEventListener("click", () => run("check", check, {}, { success: "Пинг обновлён; device.list перезагружен." }));
+  const idleEnabled = dom("input", {
+    attrs: { id: `device-idle-enabled-${group.group_id}`, type: "checkbox" },
+    props: { checked: current.auto_stop !== false },
+  });
+  const idleMinutes = dom("input", {
+    attrs: { id: `device-idle-minutes-${group.group_id}`, type: "number", min: "0", max: "10080", step: "1", required: true },
+    props: { value: String(idleMinutesFromSeconds(current.idle_seconds) || 15) },
+  });
+  const idleSave = makeButton("Сохранить auto-stop", { icon: "check", variant: "secondary", small: true });
+  idleSave.addEventListener("click", () => saveDeviceIdle(group, idleEnabled, idleMinutes, idleSave));
+  return dom("section", { className: "device-panel", attrs: { "aria-label": `Sota device ${group.group_id}` } },
+    dom("div", { className: "card-heading" }, dom("div", {}, dom("h3", { text: "Sota device" }), dom("p", { text: "Start только контейнер; HWID активируется после login+Connect." })), icon("server")),
+    status,
+    dom("div", { className: "device-check" },
+      lastCheck ? dom("span", { className: "badge neutral", text: `last_check: HTTP ${lastCheck.http_status ?? "—"} · ${lastCheck.latency_ms ?? "—"} ms · ${lastCheck.stage || "—"}` }) : makeBadge("last_check: нет данных", "neutral")),
+    dom("div", { className: "device-form" },
+      dom("div", { className: "field" }, dom("label", { text: "Sota access key / Device ID", attrs: { for: access.id } }), access),
+      dom("div", { className: "field" }, dom("label", { text: "country_id (фильтр)", attrs: { for: country.id } }), country),
+      dom("div", { className: "field" }, dom("label", { text: "Exact server", attrs: { for: server.id } }), server, list)),
+    dom("div", { className: "device-actions" }, start, stop, login, connect, disconnect, check),
+    dom("div", { className: "device-idle-form" },
+      dom("label", { className: "checkbox-field", attrs: { for: idleEnabled.id } }, idleEnabled,
+        dom("span", { text: "Останавливать при неактивности" })),
+      dom("div", { className: "field" }, dom("label", { text: "minutes (0=выключено, 1–10080)", attrs: { for: idleMinutes.id } }), idleMinutes),
+      idleSave),
+    dom("p", { className: "field-hint", text: "Выключается только если нет активных соединений заданное время. Running state сразу не меняется; HWID сохраняется." }),
+  );
+}
+
+async function runDeviceAction(group, action, button, body, options) {
+  if (options.confirmTitle) {
+    const confirmed = await showConfirm({
+      title: options.confirmTitle,
+      description: "Действие выполняется один раз, без автоматического retry.",
+      target: group.group_id,
+      confirmLabel: "Подтвердить",
+      danger: action === "stop" || action === "disconnect",
+    });
+    if (!confirmed) return;
+  }
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/devices/${encodeURIComponent(group.group_id)}/${action}`, { method: "POST", body });
+      if (options.clearKey) options.accessInput.value = "";
+      showToast(options.success, "success");
+      await renderRoute();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Device action не выполнен.", "error");
+    }
+  });
+}
+
 function openCreateGroupDialog() {
   const { dialog, form, body, footer } = createDialog("Новая группа", "Введите понятное отображаемое имя upstream-группы.");
   const name = dom("input", { attrs: { id: "new-group-name", name: "display_name", type: "text", required: true, maxlength: 128, autocomplete: "off", autofocus: true, placeholder: "Например, Europe" } });
+  const createDevice = dom("input", { attrs: { id: "new-group-create-device", type: "checkbox" }, props: { checked: true } });
+  const country = dom("input", { attrs: { id: "new-group-country", type: "text", maxlength: 64, autocomplete: "off", placeholder: "country_id (optional)" } });
+  const access = dom("input", { className: "key-input", attrs: { id: "new-group-access-key", type: "password", maxlength: 2048, autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Sota access key / Device ID" } });
+  const server = dom("input", { className: "code", attrs: { id: "new-group-server", type: "text", maxlength: 128, autocomplete: "off", placeholder: "Exact server для будущего Connect", list: "new-group-server-list" } });
+  const serverList = dom("datalist", { attrs: { id: "new-group-server-list" } });
+  for (const entry of deviceCatalogEntries(state.upstream)) {
+    serverList.append(dom("option", { attrs: { value: entry.tag, label: `${entry.countryName} · ${entry.tag}` } }));
+  }
+  const deviceFields = dom("div", { className: "form-grid" },
+    dom("div", { className: "field" }, dom("label", { text: "country_id", attrs: { for: country.id } }), country),
+    dom("div", { className: "field" }, dom("label", { text: "Sota access key / Device ID", attrs: { for: access.id } }), access),
+    dom("div", { className: "field" }, dom("label", { text: "Server для будущего Connect", attrs: { for: server.id } }), server, serverList),
+    dom("p", { className: "field-hint", text: "create_device=true по умолчанию. Container создаётся без auto login/connect. Server используется только как preselection для последующего ручного Connect." }));
+  createDevice.addEventListener("change", () => { deviceFields.hidden = !createDevice.checked; });
   const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
   body.append(dom("div", { className: "field" },
       dom("label", { text: "Display name", attrs: { for: name.id } }), name,
       dom("p", { className: "field-hint", text: "От 1 до 128 символов, без управляющих символов." })),
     dom("div", { className: "notice" }, icon("shield"),
-      dom("div", {}, dom("strong", { text: "Пустой inbound в 3x-ui" }), dom("p", { text: "При создании группы будет создан пустой inbound в 3x-ui; клиентов добавляйте там. Назначить узлы можно сразу после сохранения." }))), error);
+      dom("div", {}, dom("strong", { text: "Пустой inbound в 3x-ui" }), dom("p", { text: "При создании группы будет создан пустой inbound в 3x-ui; клиентов добавляйте там. Назначить узлы можно сразу после сохранения." }))),
+    dom("label", { className: "checkbox-field", attrs: { for: createDevice.id } }, createDevice, dom("span", { text: "Создать Sota device (create_device=true)" })),
+    deviceFields,
+    error);
   const cancel = makeButton("Отмена", { variant: "secondary" });
   cancel.addEventListener("click", () => dialog.close("cancel"));
   const create = makeButton("Создать группу", { variant: "primary", icon: "plus", type: "submit" });
@@ -940,9 +1240,20 @@ function openCreateGroupDialog() {
       error.hidden = false;
       return;
     }
+    const bodyPayload = { display_name: displayName, create_device: createDevice.checked };
+    if (country.value.trim()) bodyPayload.country_id = country.value.trim();
+    if (access.value.trim()) bodyPayload.access_key = access.value.trim();
+    const exactServer = server.value.trim();
+    if (createDevice.checked && exactServer && !deviceCatalogEntries(state.upstream).some((entry) => entry.tag === exactServer)) {
+      error.textContent = "Выберите exact server из catalog для будущего Connect или оставьте поле пустым.";
+      error.hidden = false;
+      return;
+    }
     withPending(create, async () => {
       try {
-        const result = await api("/api/admin/groups", { method: "POST", body: { display_name: displayName } });
+        const result = await api("/api/admin/groups", { method: "POST", body: bodyPayload });
+        access.value = "";
+        if (createDevice.checked && exactServer && result.group?.group_id) state.preferredDeviceServers.set(result.group.group_id, exactServer);
         dialog.close("created");
         showToast(`Группа ${result.group?.display_name || displayName} создана. Пустой inbound готов в 3x-ui.`, "success");
         await renderRoute();
@@ -1014,6 +1325,40 @@ function openEditGroupDialog(group, editButton) {
   });
 }
 
+async function deleteGroup(group, button) {
+  const expectedActiveId = state.groupsData?.active_generation_id;
+  if (!expectedActiveId) {
+    showToast("Active generation неизвестна. Обновите данные перед удалением.", "error");
+    return;
+  }
+  const groupNumber = Number(group.group_id.split("-")[1]);
+  if (!Number.isInteger(groupNumber) || groupNumber < 6) {
+    showToast("Статические группы group-1..group-5 удалить нельзя.", "error");
+    return;
+  }
+  const confirmed = await showConfirm({
+    title: "Удалить группу?",
+    description: "Будет удалён managed inbound в 3x-ui, Xray outbound/route и device контейнер с HWID. Узлы вернутся в Unassigned pool. Действие необратимо.",
+    target: group.group_id,
+    confirmLabel: "Удалить группу",
+    danger: true,
+    typedConfirmation: group.group_id,
+  });
+  if (!confirmed) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/groups/${encodeURIComponent(group.group_id)}`, {
+        method: "DELETE",
+        body: { expected_active_id: expectedActiveId, confirm: true },
+      });
+      showToast(`Группа ${group.display_name || group.group_id} удалена. Узлы возвращены в Unassigned pool.`, "success");
+      await renderRoute();
+    } catch (error) {
+      handleMutationError(error);
+    }
+  });
+}
+
 function autoToggle(group) {
   const enabled = group.auto_select === true;
   const input = dom("input", { attrs: { id: `auto-${group.group_id}`, type: "checkbox", role: "switch" }, props: { checked: enabled } });
@@ -1044,7 +1389,10 @@ function assignmentNode(server, country, selectedNodes, onSelectionChange, optio
   const row = dom("div", { className: `assignment-node${statusClass}${readOnly ? " read-only" : ""}` });
   if (!readOnly) {
     const sequence = ++assignmentNodeSequence;
-    const checkbox = dom("input", { attrs: { id: `assignment-node-${sequence}`, type: "checkbox", "aria-label": `Выбрать для перемещения ${serverDisplayName(server)}` } });
+    const checkbox = dom("input", {
+      attrs: { id: `assignment-node-${sequence}`, type: "checkbox", "aria-label": `Выбрать для перемещения ${serverDisplayName(server)}` },
+      props: { checked: selectedNodes.has(server.node_id) },
+    });
     checkbox.addEventListener("change", () => {
       if (checkbox.checked) selectedNodes.add(server.node_id);
       else selectedNodes.delete(server.node_id);
@@ -1057,6 +1405,7 @@ function assignmentNode(server, country, selectedNodes, onSelectionChange, optio
     dom("small", { text: `${countryName} · last tested: ${formatDate(server.last_tested)}` }),
     quarantine.quarantined ? dom("small", { className: "quarantine-note", text: quarantineSummary(server) }) : null));
   row.append(dom("span", { className: "server-badges" },
+    options.assignedGroup ? makeBadge(options.assignedGroup.display_name || options.assignedGroup.group_id, "accent") : options.showAssignment ? makeBadge("Unassigned", "neutral") : null,
     transportBadge(server),
     latencyBadge(server),
     quarantineBadges(server, selected),
@@ -1102,6 +1451,145 @@ function renderReadOnlyGeneration(generation) {
   return dom("div", { className: "group-grid" }, cards);
 }
 
+function poolLatencyMatches(server, filter) {
+  if (!filter) return true;
+  const status = String(server.status || server.test_status || "").toLowerCase();
+  const failed = ["error", "failed", "failure", "timeout"].includes(status);
+  const value = Number(server.ms);
+  const hasValue = server.ms !== null && server.ms !== undefined && Number.isFinite(value) && value >= 0;
+  if (filter === "no-data") return !hasValue;
+  if (!hasValue) return false;
+  if (filter === "good") return !failed && value <= 250;
+  if (filter === "medium") return !failed && value > 250 && value < 400;
+  if (filter === "bad") return failed || value >= 400;
+  return true;
+}
+
+function createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar) {
+  const search = dom("input", { attrs: { id: "unassigned-search", type: "search", autocomplete: "off", placeholder: "Node, country или address" } });
+  const country = dom("select", { attrs: { id: "unassigned-country" } }, dom("option", { text: "Все страны", attrs: { value: "" } }));
+  const countryOptions = new Map();
+  for (const entry of entries) {
+    if (!countryOptions.has(entry.countryId)) countryOptions.set(entry.countryId, entry.countryName);
+  }
+  for (const [value, label] of [...countryOptions].sort((a, b) => a[1].localeCompare(b[1], "ru-RU"))) {
+    country.append(dom("option", { text: `${label} · ${value}`, attrs: { value } }));
+  }
+  const latency = dom("select", { attrs: { id: "unassigned-latency" } },
+    dom("option", { text: "Любая задержка", attrs: { value: "" } }),
+    dom("option", { text: "≤250 ms", attrs: { value: "good" } }),
+    dom("option", { text: "251–399 ms", attrs: { value: "medium" } }),
+    dom("option", { text: "≥400 ms / error", attrs: { value: "bad" } }),
+    dom("option", { text: "Нет данных", attrs: { value: "no-data" } }));
+  const status = dom("select", { attrs: { id: "unassigned-status" } },
+    dom("option", { text: "Любой status", attrs: { value: "" } }),
+    dom("option", { text: "Success", attrs: { value: "success" } }),
+    dom("option", { text: "Disabled", attrs: { value: "disabled" } }),
+    dom("option", { text: "Degraded", attrs: { value: "degraded" } }),
+    dom("option", { text: "Not tested", attrs: { value: "not_tested" } }),
+    dom("option", { text: "Error", attrs: { value: "error" } }));
+  const custom = dom("select", { attrs: { id: "unassigned-custom" } },
+    dom("option", { text: "Sota + Custom", attrs: { value: "" } }),
+    dom("option", { text: "Только Sota", attrs: { value: "sota" } }),
+    dom("option", { text: "Только Custom", attrs: { value: "custom" } }));
+  const hideAssigned = dom("input", { attrs: { id: "unassigned-hide-assigned", type: "checkbox" } });
+  const poolCount = makeBadge("0 из 0", "neutral");
+  const selectVisible = makeButton("Выбрать все видимые", { icon: "check", variant: "secondary", small: true });
+  const clearSelection = makeButton("Снять выбор", { icon: "close", variant: "secondary", small: true });
+  const content = dom("div", {});
+  const filteredEntries = () => {
+    const query = search.value.trim().toLocaleLowerCase("ru-RU");
+    return entries.filter((entry) => {
+      const statusValue = String(entry.server.status || entry.server.test_status || "").toLowerCase();
+      const statusMatches = !status.value
+        || (status.value === "error" ? ["error", "failed", "failure", "timeout"].includes(statusValue) : statusValue === status.value);
+      const customMatches = !custom.value || (custom.value === "custom" ? entry.server.custom === true : entry.server.custom !== true);
+      return (!query || entry.search.includes(query))
+        && (!country.value || entry.countryId === country.value)
+        && poolLatencyMatches(entry.server, latency.value)
+        && statusMatches
+        && customMatches
+        && (!hideAssigned.checked || !entry.assignedGroup);
+    });
+  };
+  const renderPool = () => {
+    const filtered = filteredEntries();
+    poolCount.textContent = `${formatNumber(filtered.length)} из ${formatNumber(entries.length)}`;
+    selectVisible.disabled = filtered.length === 0;
+    if (!entries.length) {
+      content.replaceChildren(dom("div", { className: "card" }, emptyState("Unassigned pool пуст", "После import новые nodes появятся здесь без автогрупп.", "server")));
+      return;
+    }
+    if (!filtered.length) {
+      content.replaceChildren(dom("div", { className: "card" }, emptyState("Ничего не найдено", "Измените search, country, latency, status или custom filters. Новых запросов нет.", "server")));
+      return;
+    }
+    const countries = new Map();
+    for (const entry of filtered) {
+      if (!countries.has(entry.countryId)) countries.set(entry.countryId, { name: entry.countryName, entries: [] });
+      countries.get(entry.countryId).entries.push(entry);
+    }
+    const blocks = [...countries.values()].sort((a, b) => a.name.localeCompare(b.name, "ru-RU")).map((countryBlock) => {
+      const selectCountry = makeButton("Выбрать текущую страну", { icon: "check", variant: "secondary", small: true });
+      selectCountry.addEventListener("click", () => {
+        for (const entry of countryBlock.entries) {
+          if (entry.server.node_id) selectedNodes.add(entry.server.node_id);
+        }
+        updateSelection();
+        renderPool();
+      });
+      return dom("details", { className: "pool-country", props: { open: true } },
+        dom("summary", {}, icon("chevron"), dom("span", { text: `${countryBlock.name} · ${formatNumber(countryBlock.entries.length)}` })),
+        dom("div", { className: "pool-country-body" },
+          dom("div", { className: "pool-country-actions" }, selectCountry),
+          dom("div", { className: "assignment-list" }, countryBlock.entries.map((entry) => assignmentNode(
+            entry.server,
+            { country_id: entry.countryId, display_name: entry.countryName },
+            selectedNodes,
+            updateSelection,
+            {
+              generation,
+              group: entry.assignedGroup,
+              selection: entry.assignedGroup ? selectedForGeneration(generation, entry.assignedGroup.group_id) : null,
+              directSelection: Boolean(entry.assignedGroup),
+              assignedGroup: entry.assignedGroup,
+              showAssignment: true,
+            },
+          )))));
+    });
+    content.replaceChildren(...blocks);
+  };
+  for (const input of [search, country, latency, status, custom, hideAssigned]) {
+    input.addEventListener(input === search ? "input" : "change", renderPool);
+  }
+  selectVisible.addEventListener("click", () => {
+    for (const entry of filteredEntries()) {
+      if (entry.server.node_id) selectedNodes.add(entry.server.node_id);
+    }
+    updateSelection();
+    renderPool();
+  });
+  clearSelection.addEventListener("click", () => {
+    selectedNodes.clear();
+    updateSelection();
+    renderPool();
+  });
+  const section = dom("section", { className: "section unassigned-pool" },
+    sectionHeading("Unassigned pool", "Единый список без автогрупп: search, filters и checkbox assignment.", dom("div", { className: "button-group" }, poolCount, selectVisible, clearSelection)),
+    dom("div", { className: "pool-filters" },
+      dom("div", { className: "field" }, dom("label", { text: "Search node/country/address", attrs: { for: search.id } }), search),
+      dom("div", { className: "field" }, dom("label", { text: "Country", attrs: { for: country.id } }), country),
+      dom("div", { className: "field" }, dom("label", { text: "Latency", attrs: { for: latency.id } }), latency),
+      dom("div", { className: "field" }, dom("label", { text: "Status", attrs: { for: status.id } }), status),
+      dom("div", { className: "field" }, dom("label", { text: "Type", attrs: { for: custom.id } }), custom),
+      dom("label", { className: "checkbox-field pool-hide-assigned", attrs: { for: hideAssigned.id } }, hideAssigned,
+        dom("span", { text: "Hide assigned" }))),
+    assignmentBar,
+    content);
+  renderPool();
+  return section;
+}
+
 function renderActiveGroups(payload, generation) {
   const groups = Array.isArray(payload.groups) ? payload.groups : [];
   const unassigned = Array.isArray(payload.unassigned) ? payload.unassigned : [];
@@ -1136,20 +1624,15 @@ function renderActiveGroups(payload, generation) {
       success: "Распределение узлов сохранено.",
     });
   });
-  container.append(dom("section", { className: "assignment-toolbar", attrs: { "aria-label": "Перемещение выбранных узлов" } },
+  const assignmentBar = dom("section", { className: "assignment-toolbar assignment-sticky", attrs: { "aria-label": "Перемещение выбранных узлов" } },
     dom("div", { className: "assignment-toolbar-copy" }, dom("strong", { text: "Checkbox selection" }), selectionCount,
-      dom("small", { text: "Checkbox перемещает узлы между группами. Кнопка «Сделать основным» выбирает default без confirmation и отключает Auto." })),
-    dom("div", { className: "assignment-controls" }, target, move)));
+      dom("small", { text: "Выберите видимые/текущую страну или отдельные nodes. Кнопка «Сделать основным» выбирает default без confirmation и отключает Auto." })),
+    dom("div", { className: "assignment-controls" }, target, move));
   const groupCards = groups.map((group) => {
     const auto = group.auto || {};
     const selection = selectedForGeneration(generation, group.group_id) || payload.selections?.[group.group_id] || null;
     const edit = makeButton("Изменить имя", { icon: "settings", variant: "secondary", small: true });
     edit.addEventListener("click", () => openEditGroupDialog(group, edit));
-    const nodes = (Array.isArray(group.countries) ? group.countries : []).flatMap((country) =>
-      (Array.isArray(country.servers) ? country.servers : []).map((server) => ({ server, country })));
-    const nodeList = nodes.length
-      ? dom("div", { className: "assignment-list" }, nodes.map(({ server, country }) => assignmentNode(server, country, selectedNodes, updateSelection, { generation, group, selection, directSelection: true })))
-      : emptyState("В группе нет узлов", "Выберите узлы в unassigned pool и переместите их сюда.", "server");
     return dom("article", { className: "card group-card" },
       dom("div", { className: "card-heading" },
         dom("div", {}, dom("h2", { text: group.display_name || group.group_id }), dom("p", { className: "code", text: group.group_id })),
@@ -1158,6 +1641,7 @@ function renderActiveGroups(payload, generation) {
         dom("div", {}, dom("dt", { text: "Public port" }), dom("dd", { className: "code", text: group.public_port ?? group.port ?? "—" })),
         dom("div", {}, dom("dt", { text: "Selected / default" }), dom("dd", { text: selectedGroupNode(group, generation.selections || payload.selections) })),
         dom("div", {}, dom("dt", { text: "Nodes" }), dom("dd", { text: formatNumber(groupNodeIds(group).length) }))),
+      renderDevicePanel(group, generation, state.devices.find((device) => device.device_id === group.group_id)),
       dom("div", { className: "group-auto-panel" },
         autoToggle(group),
         dom("dl", { className: "definition-list auto-state" },
@@ -1165,20 +1649,35 @@ function renderActiveGroups(payload, generation) {
           dom("div", {}, dom("dt", { text: "Last switch" }), dom("dd", { text: formatDate(auto.last_switch_at) })),
           dom("div", {}, dom("dt", { text: "Причина" }), dom("dd", { text: autoSwitchReason(auto.last_switch_reason) })),
           dom("div", {}, dom("dt", { text: "Manual override" }), dom("dd", { text: auto.manual_override ? "Да" : "Нет" })))),
-      dom("div", { className: "button-group" }, edit),
-      dom("details", { className: "group-nodes", props: { open: nodes.length > 0 && nodes.length <= 8 } },
-        dom("summary", {}, icon("chevron"), dom("span", { text: `Узлы группы · ${nodes.length}` })), nodeList));
+      (() => {
+        const actions = dom("div", { className: "button-group" }, edit);
+        const groupNumber = Number(group.group_id.split("-")[1]);
+        if (Number.isInteger(groupNumber) && groupNumber >= 6) {
+          const remove = makeButton("Удалить группу", { icon: "close", variant: "danger", small: true });
+          remove.addEventListener("click", () => deleteGroup(group, remove));
+          actions.append(remove);
+        }
+        return actions;
+      })(),
+      dom("p", { className: "field-hint", text: "Nodes этой группы находятся в unified pool. Selection: " + (selection?.node_id || "не выбран") + "." }));
   });
   if (groupCards.length) container.append(dom("div", { className: "group-grid" }, groupCards));
-  const unassignedNodes = unassigned.map((server) => assignmentNode(server, {
-    country_id: server.country_id,
-    display_name: server.display_name,
-  }, selectedNodes, updateSelection));
-  container.append(dom("section", { className: "section" },
-    sectionHeading("Unassigned pool", "Sota и Custom узлы используют один mixed checkbox assignment."),
-    unassignedNodes.length
-      ? dom("div", { className: "assignment-list unassigned-list" }, unassignedNodes)
-      : dom("div", { className: "card" }, emptyState("Unassigned pool пуст", "Все доступные узлы распределены по группам или catalog ещё не импортирован.", "server"))));
+  const entries = groups.flatMap((group) => (Array.isArray(group.countries) ? group.countries : []).flatMap((country) =>
+    (Array.isArray(country.servers) ? country.servers : []).map((server) => ({
+      server,
+      assignedGroup: group,
+      countryId: country.country_id || "—",
+      countryName: country.display_name || country.country_id || "—",
+      search: `${country.display_name || ""} ${country.country_id || ""} ${serverDisplayName(server)} ${server.node_id || ""} ${server.address || ""} ${group.display_name || group.group_id}`.toLocaleLowerCase("ru-RU"),
+    }))));
+  entries.push(...unassigned.map((server) => ({
+    server,
+    assignedGroup: null,
+    countryId: server.country_id || "—",
+    countryName: server.display_name || server.country_id || "—",
+    search: `${server.display_name || ""} ${server.country_id || ""} ${serverDisplayName(server)} ${server.node_id || ""} ${server.address || ""} Unassigned`.toLocaleLowerCase("ru-RU"),
+  })));
+  container.append(createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar));
   return container;
 }
 
@@ -1223,6 +1722,9 @@ async function renderGroups(version) {
     const customPayload = await api("/api/admin/custom");
     if (version !== state.routeVersion) return;
     updateCustomState(customPayload);
+    const devicePayload = await api("/api/admin/devices");
+    if (version !== state.routeVersion) return;
+    state.devices = Array.isArray(devicePayload.devices) ? devicePayload.devices : [];
     renderGroupsPage(payload, catalog);
   } catch (error) {
     if (version === state.routeVersion) mainView.replaceChildren(errorState(error, renderRoute));
@@ -1541,7 +2043,7 @@ function renderLatencySettingsForm(region, settings) {
   const proxyMax = latencyIntervalField("Максимум", "latency-proxy-interval-max", settings.proxy_interval_max_seconds);
   const proxyInput = dom("input", {
     className: "key-input",
-    attrs: { id: "latency-proxy-url", name: "new-proxy-url", type: "password", placeholder: "socks5://… или vless://…", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: 2048 },
+    attrs: { id: "latency-proxy-url", name: "new-proxy-url", type: "password", placeholder: "vless://…", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: 2048 },
   });
   const clearProxy = dom("input", { attrs: { id: "latency-clear-proxy", type: "checkbox" } });
   const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
@@ -1583,7 +2085,7 @@ function renderLatencySettingsForm(region, settings) {
       dom("p", { className: "field-hint", text: "Минимум 1 минута, максимум 7 дней. Частые probes могут быть ограничены провайдером." })),
     dom("p", { className: "field-hint", text: "Равные и reversed значения допускаются: диапазон будет нормализован, например 5–3 → 3–5. Active route использует свой диапазон; inactive сохраняется без переноса current run. Route switch выбирает next run по новому диапазону. Сохранение не запускает probe сразу." }),
     dom("div", { className: "field" },
-      dom("label", { text: "Новый proxy (SOCKS5 или VLESS)", attrs: { for: proxyInput.id } }), proxyInput,
+      dom("label", { text: "Новый proxy (VLESS)", attrs: { for: proxyInput.id } }), proxyInput,
       dom("p", { className: "field-hint", text: "Текущий proxy URL не загружается и не подставляется. Оставьте поле пустым, чтобы сохранить текущий proxy." })),
     dom("label", { className: "checkbox-field", attrs: { for: clearProxy.id } }, clearProxy,
       dom("span", { text: "Удалить прокси / использовать напрямую" })),
@@ -1837,13 +2339,13 @@ function checkedGroupIds(container) {
 }
 
 function openCreateBrokerServer() {
-  const { dialog, form, body, footer } = createDialog("Новый external server", "Введите только display name. Connection details не требуются.");
+  const { dialog, form, body, footer } = createDialog("Новая панель", "Введите только display name. Connection details не требуются.");
   const name = dom("input", { attrs: { id: "broker-server-name", type: "text", required: true, maxlength: 128, autocomplete: "off", autofocus: true } });
   const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
   body.append(dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name), error);
   const cancel = makeButton("Отмена", { variant: "secondary" });
   cancel.addEventListener("click", () => dialog.close("cancel"));
-  const save = makeButton("Создать server", { icon: "plus", variant: "primary", type: "submit" });
+  const save = makeButton("Добавить панель", { icon: "plus", variant: "primary", type: "submit" });
   footer.append(cancel, save);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1857,7 +2359,7 @@ function openCreateBrokerServer() {
       try {
         await api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } });
         dialog.close("created");
-        showToast("External server создан.", "success");
+        showToast("Панель создана.", "success");
         await renderRoute();
       } catch (requestError) {
         error.textContent = requestError.message;
@@ -2202,6 +2704,50 @@ async function revokeBrokerToken(token, button) {
   });
 }
 
+async function toggleBrokerKeys(client, button, box) {
+  if (!box.hidden) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  if (box.dataset.loaded === "true") return;
+  await withPending(button, async () => {
+    try {
+      const result = await api(`/api/admin/broker/clients/${encodeURIComponent(client.client_id)}/render`);
+      const text = typeof result.content === "string" ? result.content : "";
+      const area = dom("textarea", {
+        className: "client-keys-text code",
+        attrs: { rows: Math.min(10, Math.max(3, text.split("\n").length)), readonly: true, "aria-label": `VLESS ключи ${client.display_name || client.client_id}`, spellcheck: "false" },
+        props: { value: text },
+      });
+      area.addEventListener("focus", () => area.select());
+      const copy = makeButton("Копировать ключи", { icon: "import", variant: "primary", small: true });
+      copy.addEventListener("click", async () => {
+        await withPending(copy, async () => {
+          try {
+            if (navigator.clipboard && window.isSecureContext) {
+              await navigator.clipboard.writeText(text);
+            } else {
+              area.select();
+              const copied = document.execCommand("copy");
+              if (!copied) throw new Error("Copy unavailable");
+            }
+            showToast("VLESS ключи скопированы в буфер обмена.", "success");
+          } catch {
+            showToast("Автоматическое копирование недоступно. Выделите текст вручную.", "error");
+          }
+        });
+      });
+      box.replaceChildren(dom("div", { className: "client-keys-actions" },
+        makeBadge(`${text.split("\n").filter(Boolean).length} ключей`, "info", "shield"), copy), area);
+      box.dataset.loaded = "true";
+    } catch (error) {
+      box.hidden = true;
+      showToast(error instanceof Error ? error.message : "Не удалось получить ключи.", "error");
+    }
+  });
+}
+
 function renderBrokerClients(clients, groups) {
   if (!clients.length) return dom("div", { className: "card" }, emptyState("Broker clients пока нет", "Создайте client с primary и multi groups.", "groups"));
   return dom("div", { className: "broker-grid" }, clients.map((client) => {
@@ -2212,6 +2758,9 @@ function renderBrokerClients(clients, groups) {
     attach.addEventListener("click", () => openBrokerAttachments(client, groups));
     const revoke = makeButton("Revoke", { icon: "close", variant: "danger", small: true });
     revoke.addEventListener("click", () => revokeBrokerClient(client, revoke));
+    const keys = makeButton("Ключи VLESS", { icon: "import", variant: "primary", small: true });
+    const keysBox = dom("div", { className: "client-keys", attrs: { hidden: true } });
+    keys.addEventListener("click", () => toggleBrokerKeys(client, keys, keysBox));
     const traffic = client.traffic || {};
     return dom("article", { className: "card broker-card" },
       dom("div", { className: "card-heading" },
@@ -2223,7 +2772,8 @@ function renderBrokerClients(clients, groups) {
         dom("div", {}, dom("dt", { text: "Traffic" }), dom("dd", { text: `${formatBytes(traffic.total ?? ((Number(traffic.up) || 0) + (Number(traffic.down) || 0)))} / ${formatBytes(client.traffic_limit_bytes)}` })),
         dom("div", {}, dom("dt", { text: "Expiry" }), dom("dd", { text: brokerExpiry(client.expiry_at) })),
         dom("div", {}, dom("dt", { text: "Limit IP" }), dom("dd", { text: client.limit_ip || "Unlimited" }))),
-      dom("div", { className: "button-group" }, edit, attach, revoke));
+      dom("div", { className: "button-group" }, edit, attach, keys, revoke),
+      keysBox);
   }));
 }
 
@@ -2267,7 +2817,7 @@ async function renderServers(version) {
     const clientList = Array.isArray(clients.clients) ? clients.clients : [];
     const tokenList = Array.isArray(tokens.tokens) ? tokens.tokens : [];
     const groups = Array.isArray(groupPayload.groups) ? groupPayload.groups : [];
-    const createServer = makeButton("Создать server", { icon: "plus", variant: "primary" });
+    const createServer = makeButton("Добавить панель", { icon: "plus", variant: "primary" });
     createServer.addEventListener("click", openCreateBrokerServer);
     const createClient = makeButton("Создать client", { icon: "plus", variant: "primary" });
     createClient.disabled = !serverList.length || !groups.length;
@@ -2277,10 +2827,10 @@ async function renderServers(version) {
     createToken.addEventListener("click", () => openCreateBrokerToken(clientList, groups));
     mainView.replaceChildren(dom("div", { className: "stack" },
       dom("div", { className: "notice" }, icon("shield"),
-        dom("div", {}, dom("strong", { text: "Broker выдача" }), dom("p", { text: "External servers и broker clients не являются обычными клиентами 3x-ui. UUID, subId и VLESS не отображаются. Raw token показывается только один раз." }))),
+        dom("div", {}, dom("strong", { text: "Broker выдача" }), dom("p", { text: "Панели и broker clients не являются обычными клиентами 3x-ui. UUID, subId и VLESS не отображаются. Raw token показывается только один раз." }))),
       dom("section", { className: "section" },
-        sectionHeading("External servers", "Список servers и создание по display name.", createServer),
-        serverList.length ? dom("div", { className: "button-group" }, serverList.map((server) => makeBadge(`${server.display_name || server.server_id} · ${server.server_id}`, "accent", "server"))) : dom("div", { className: "card" }, emptyState("External servers пока нет", "Создайте первый server для broker выдачи.", "server"))),
+        sectionHeading("Панели", "Список панелей и создание по display name.", createServer),
+        serverList.length ? dom("div", { className: "button-group" }, serverList.map((server) => makeBadge(`${server.display_name || server.server_id} · ${server.server_id}`, "accent", "server"))) : dom("div", { className: "card" }, emptyState("Панелей пока нет", "Добавьте первую панель для broker выдачи.", "server"))),
       dom("section", { className: "section" }, sectionHeading("Broker clients", "Groups, traffic, quota, expiry и enabled.", createClient), renderBrokerClients(clientList, groups)),
       dom("section", { className: "section" }, sectionHeading("Tokens и HTTPS exports", "One-time raw token; постоянные ссылки только по export_id.", createToken), renderBrokerTokens(clientList, tokenList)),
     ));
@@ -2306,6 +2856,7 @@ async function renderRoute() {
   stopExportPolling();
   closeDialogs();
   clearBrokerRawToken();
+  clearDeviceAccessKeys();
   const meta = routeMeta[route];
   pageTitle.textContent = meta.title;
   pageKicker.textContent = meta.kicker;
@@ -2337,6 +2888,7 @@ window.addEventListener("hashchange", () => {
 window.addEventListener("pagehide", () => {
   stopExportPolling();
   clearBrokerRawToken();
+  clearDeviceAccessKeys();
   state.csrfToken = null;
 });
 refreshButton.addEventListener("click", () => withPending(refreshButton, renderRoute));

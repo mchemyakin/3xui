@@ -17,6 +17,22 @@ FLEET_PROXY_PORTS = {
 }
 
 
+def proxy_port_for_group(group_id: str) -> int:
+    if not isinstance(group_id, str) or not group_id.startswith("group-"):
+        raise ValueError("invalid group")
+    try:
+        number = int(group_id.removeprefix("group-"))
+    except ValueError:
+        raise ValueError("invalid group") from None
+    if number < 1 or 2079 + number > 65535:
+        raise ValueError("invalid group")
+    if number == 4:
+        return 2080
+    if number <= 3:
+        return 2080 + number
+    return 2079 + number
+
+
 class DeviceProxyStore:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
@@ -36,6 +52,22 @@ class DeviceProxyStore:
             and set(document) == {"device_id", "provisioned"}
             and document.get("device_id") == device_id
             and document.get("provisioned") is True
+        )
+
+    def connected(self, device_id: str) -> bool:
+        path = self.root / "devices" / device_id / "metadata.json"
+        try:
+            if not path.is_file() or path.stat().st_size > 64 * 1024:
+                return False
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return (
+            isinstance(document, dict)
+            and document.get("device_id") == device_id
+            and document.get("provisioned") is True
+            and document.get("connected") is True
+            and document.get("proxy") == f"127.0.0.1:{proxy_port_for_group(device_id)}"
         )
 
     def all(self) -> list[dict[str, Any]]:
@@ -61,7 +93,7 @@ class DeviceProxyStore:
         if len(groups) != len(set(groups)) or len(ports) != len(set(ports)):
             raise HelperError("internal_error")
         for binding in result:
-            if FLEET_PROXY_PORTS.get(binding["group_id"]) != binding["proxy_port"]:
+            if proxy_port_for_group(binding["group_id"]) != binding["proxy_port"]:
                 raise HelperError("internal_error")
         return result
 
@@ -92,6 +124,16 @@ class DeviceProxyStore:
         _atomic_write(self.path, _json_bytes({
             "schema_version": 2,
             "bindings": bindings,
+        }))
+
+    def remove(self, group_id: str) -> None:
+        bindings = self.all()
+        remaining = [binding for binding in bindings if binding["group_id"] != group_id]
+        if len(remaining) == len(bindings):
+            raise HelperError("not_found")
+        _atomic_write(self.path, _json_bytes({
+            "schema_version": 2,
+            "bindings": remaining,
         }))
 
 

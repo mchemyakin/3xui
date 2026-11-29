@@ -99,6 +99,26 @@ class FakeApi(FakeXuiApi):
                 inbound["settings"] = json.dumps(settings)
 
 
+class FakeLatencySidecar:
+    def prepare(self, proxy_url, local_auth):
+        return None
+
+    def ensure_running(self):
+        return None
+
+    def rollback(self):
+        return None
+
+    def stop(self, remove_config=False):
+        return None
+
+    def status(self, configured):
+        return type("Status", (), {"dto": lambda self: {
+            "configured": configured,
+            "state": "running",
+        }})()
+
+
 class FakeDeployment:
     def __init__(self, path, initial):
         self.sing_box_config_path = path
@@ -228,6 +248,7 @@ def helper_setup(tmp_path, fake_generation):
         xray_key_runner=FakeKeyRunner(),
         xray_test_runner=lambda arguments: "",
     )
+    helper.latency.settings_store.sidecar = FakeLatencySidecar()
     return helper, deployment, backups, api, override_path, poland_config
 
 

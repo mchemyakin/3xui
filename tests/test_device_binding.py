@@ -1,6 +1,7 @@
 import copy
 import json
 
+from sota_3xui_gateway.helper_devices import proxy_port_for_group
 from sota_3xui_gateway.helper_groups import node_index
 from tests.test_helper_api import helper_setup, request
 
@@ -11,6 +12,8 @@ def provision(helper, group_id="group-4"):
     path.write_text(json.dumps({
         "device_id": group_id,
         "provisioned": True,
+        "connected": True,
+        "proxy": f"127.0.0.1:{proxy_port_for_group(group_id)}",
     }), encoding="utf-8")
 
 

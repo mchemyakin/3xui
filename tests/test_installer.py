@@ -76,7 +76,7 @@ def test_clean_install_order_is_official_then_helper_then_admin():
 
 
 def test_future_release_and_source_archive_contain_control_and_helper():
-    assert 'PACKAGE_TAG="v1.0.6"' in INSTALLER
+    assert 'PACKAGE_TAG="v1.0.7"' in INSTALLER
     for required in (
         "sota_export_web/deploy/install_public.sh",
         "sota_export_web/app/main.py",
@@ -87,7 +87,13 @@ def test_future_release_and_source_archive_contain_control_and_helper():
         "sota_3xui_gateway/broker.py",
         "sota_3xui_gateway/broker_render.py",
         "sota_3xui_gateway/helper_broker.py",
+        "sota_3xui_gateway/helper_pool.py",
+        "sota_3xui_gateway/helper_device_lifecycle.py",
         "sota_export_web/app/broker.py",
+        "sota_export_web/app/devices.py",
+        "deploy/sota-device-idle.service",
+        "devices/device_action.sh",
+        "devices/device-idle.sh",
         "deploy/sota-3xui-helper.service",
         "deploy/sota-sing-box.service",
         "deploy/sota-xray-custom.service",
@@ -215,6 +221,7 @@ def test_deployed_units_pass_systemd_verify_when_available(tmp_path):
         ROOT / "deploy/sota-sing-box.service",
         ROOT / "deploy/sota-xray-custom.service",
         ROOT / "deploy/sota-xray-latency.service",
+        ROOT / "deploy/sota-device-idle.service",
         ROOT / "sota_export_web/deploy/sota-export-web.service",
     ):
         lines = []

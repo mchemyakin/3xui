@@ -148,6 +148,9 @@ def test_dockerfile_pins_and_safely_extracts_official_deb():
         "gnome-keyring",
         "openbox",
         "scrot",
+        "tesseract-ocr",
+        "tesseract-ocr-eng",
+        "tesseract-ocr-rus",
         "xdotool",
         "xvfb",
     ):
@@ -478,6 +481,18 @@ def test_create_preserves_running_group4(tmp_path, fake_commands):
     assert not any(line.endswith(" create") for line in docker_calls)
 
 
+def test_fleet_supports_dynamic_group6(tmp_path, fake_commands):
+    fake_bin, counter = fake_commands
+    env = bash_environment(fake_bin, counter, tmp_path / "state")
+    env["FAKE_DOCKER_LOG"] = bash_path(tmp_path / "docker.log")
+
+    completed = run_script("fleet.sh", env, args=("create", "group-6"))
+
+    assert "device=group-6" in completed.stdout
+    assert "local_proxy_expected=127.0.0.1:2085" in completed.stdout
+    assert "display=:104" in completed.stdout
+
+
 def test_resource_guards_reject_low_memory_and_oom(tmp_path, fake_commands):
     fake_bin, counter = fake_commands
     env = bash_environment(fake_bin, counter, tmp_path / "state")
@@ -492,6 +507,41 @@ def test_resource_guards_reject_low_memory_and_oom(tmp_path, fake_commands):
     oom = run_script("start.sh", env, expected=1)
     assert "error=oom_detected" in oom.stderr
     assert not (tmp_path / "state" / "group-4" / "machine-id").exists()
+
+
+def test_min_available_override_preserves_other_resource_guards(tmp_path, fake_commands):
+    fake_bin, counter = fake_commands
+    state_root = tmp_path / "state"
+    env = bash_environment(fake_bin, counter, state_root)
+    env["SOTA_DEVICE_ID"] = "group-6"
+    meminfo = fake_bin.parent / "meminfo"
+    sufficient = "MemAvailable: 102400 kB\nSwapFree: 2097152 kB\n"
+
+    meminfo.write_text(sufficient, encoding="ascii")
+    default_rejected = run_script("start.sh", env, expected=1)
+    assert "error=insufficient_runtime_resources" in default_rejected.stderr
+
+    env["SOTA_DEVICE_MIN_AVAILABLE_MB"] = "80"
+    accepted = run_script("start.sh", env)
+    assert "device=group-6" in accepted.stdout
+
+    invalid_root = tmp_path / "invalid"
+    invalid_env = bash_environment(fake_bin, counter, invalid_root)
+    invalid_env["SOTA_DEVICE_MIN_AVAILABLE_MB"] = "79"
+    meminfo.write_text(sufficient, encoding="ascii")
+    invalid = run_script("start.sh", invalid_env, expected=1)
+    assert "error=invalid_min_available_mb" in invalid.stderr
+    assert not (invalid_root / "group-4" / "machine-id").exists()
+
+    low_swap_env = env.copy()
+    meminfo.write_text("MemAvailable: 102400 kB\nSwapFree: 1048576 kB\n", encoding="ascii")
+    low_swap = run_script("start.sh", low_swap_env, expected=1)
+    assert "error=insufficient_runtime_resources" in low_swap.stderr
+
+    meminfo.write_text(sufficient, encoding="ascii")
+    env["FAKE_JOURNAL"] = "kernel: out of memory in an offline fixture"
+    oom = run_script("start.sh", env, expected=1)
+    assert "error=oom_detected" in oom.stderr
 
 
 def test_parallel_initialization_is_rejected(tmp_path, fake_commands):
@@ -533,3 +583,24 @@ def test_lifecycle_never_deletes_identity_or_changes_host_network():
             "observatory",
         ):
             assert forbidden not in source, (name, forbidden)
+
+
+def test_group6_provision_uses_dynamic_port_and_preserves_identity(tmp_path, fake_commands):
+    fake_bin, counter = fake_commands
+    state_root = tmp_path / "group6-state"
+    env = bash_environment(fake_bin, counter, state_root)
+    env["SOTA_DEVICE_ID"] = "group-6"
+
+    first = run_script("provision.sh", env)
+    identity = state_root / "group-6" / "machine-id"
+    original = identity.read_bytes()
+    assert "device=group-6" in first.stdout
+    assert original.decode("ascii").strip() == f"{1:032x}"
+
+    run_script("provision.sh", env)
+    assert identity.read_bytes() == original
+    assert counter.read_text(encoding="ascii").strip() == "1"
+    created = run_script("create.sh", env)
+    assert "container=created_or_present" in created.stdout
+    assert "local_proxy_expected=127.0.0.1:2085" in created.stdout
+    assert "display=:104" in created.stdout

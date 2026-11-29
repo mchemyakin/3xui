@@ -9,6 +9,7 @@ User=root
 Group=root
 UMask=0077
 Environment=SOTA_HELPER_LATENCY_ENABLED=1
+Environment=SOTA_DEVICE_IDLE_WATCHDOG=1
 Environment=SOTA_HELPER_LATENCY_DEFAULT_ENABLED=0
 ExecStartPre=/bin/chown root:control /run/sota-3xui-helper
 ExecStart=/opt/sota-3xui-gateway/.venv/bin/python -m sota_3xui_gateway.helper_server

@@ -32,7 +32,7 @@ class Parser(HTMLParser):
     [
         ("dashboard", "renderDashboard", "Обзор"),
         ("groups", "renderGroups", "Группы"),
-        ("servers", "renderServers", "Серверы"),
+        ("servers", "renderServers", "Ключи для панелей"),
         ("custom", "renderCustom", "Custom"),
         ("latency", "renderLatency", "Замеры"),
         ("backups", "renderBackups", "Копии"),
@@ -89,7 +89,8 @@ def test_csrf_json_operation_ids_and_secret_safe_one_time_paths():
     assert "body: mutating ? JSON.stringify(requestBody) : undefined" in JS
     assert "const operationIds = new Map()" in JS
     assert "operationIds.set(operationKey, crypto.randomUUID())" in JS
-    assert 'oneTimeOperationPaths = new Set(["/api/admin/latency/settings", "/api/admin/custom"])' in JS
+    assert 'oneTimeOperationPaths = new Set(["/api/admin/latency/settings", "/api/admin/custom", "/api/admin/groups", "/api/admin/devices/provision"])' in JS
+    assert "deviceLoginPath.test(path)" in JS
     assert "requestBody = { ...requestBody, operation_id: crypto.randomUUID() }" in JS
     assert "if (operationKey) operationIds.delete(operationKey)" in JS
 
@@ -150,6 +151,11 @@ def test_groups_create_edit_assignment_auto_and_mixed_nodes():
     assert "expected_active_id: expectedActiveId" in JS
     assert "Переместить в группу" in JS
     assert "Unassigned pool" in JS
+    assert 'id: "unassigned-search"' in JS
+    assert 'id: "unassigned-country"' in JS
+    assert "Выбрать все видимые" in JS
+    assert "Снять выбор" in JS
+    assert "selectedNodes.has(server.node_id)" in JS
     assert "function autoToggle" in JS
     assert "auto.bad_streak" in JS
     assert "auto.last_switch_at" in JS
@@ -159,7 +165,6 @@ def test_groups_create_edit_assignment_auto_and_mixed_nodes():
     assert "cooldown 6 часов" in JS
     assert "без auto return" in JS
     assert "Пустой inbound" in JS
-    assert "mixed checkbox assignment" in JS
 
 
 def test_direct_default_selection_payload_pending_and_active_only():
@@ -208,7 +213,7 @@ def test_custom_dedicated_page_refreshes_list_and_group_catalog():
     groups = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
     assert "renderCustomUpstreams" not in groups
     assert "customImportForm" not in groups
-    assert "assignmentNode(server, country" in groups
+    assert "createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar)" in groups
     assert JS.count('id: "custom-vless-link"') == 1
     assert JS.count('id: "custom-display-name"') == 1
 
@@ -293,7 +298,7 @@ def test_latency_independent_intervals_conversion_bounds_and_no_legacy_payload()
 def test_latency_proxy_secret_clear_validation_and_clear_proxy():
     source = JS[JS.index("function renderLatencySettingsForm"):JS.index("async function loadLatencySettings")]
     assert 'type: "password"' in source
-    assert 'placeholder: "socks5://… или vless://…"' in source
+    assert 'placeholder: "vless://…"' in source
     assert 'autocomplete: "off"' in source
     assert "if (proxyUrl && clearProxy.checked)" in source
     assert "clear_proxy: clearProxy.checked" in source
@@ -328,8 +333,11 @@ def test_manual_route_switch_and_fallback_badges():
     assert "Metrics direct/proxy раздельны" in JS
 
 
-def test_proxy_scheme_vless_labels_sidecar_state_and_legacy_socks5_labels():
-    assert 'scheme === "vless" ? "VLESS" : "SOCKS5"' in JS
+def test_proxy_scheme_vless_only_labels_and_sidecar_state():
+    assert "function proxySchemeLabel" in JS
+    assert 'return "VLESS";' in JS
+    assert "SOCKS5" not in JS
+    assert "socks5" not in JS
     assert 'makeBadge(`Через ${schemeLabel}`, "info", "shield")' in JS
     assert 'makeBadge(`Direct (после сбоя ${schemeLabel})`, "warning", "alert")' in JS
     assert "function sidecarBadge(sidecar)" in JS
@@ -342,10 +350,10 @@ def test_proxy_scheme_vless_labels_sidecar_state_and_legacy_socks5_labels():
     assert "state.latencyStatus?.proxy?.scheme" in JS
     assert 'updateLatencyRouteMode(region, "proxy", reenable, settings.proxy?.scheme)' in JS
     assert "proxyErrorText(settings.last_proxy_error, settings.proxy?.scheme)" in JS
-    assert 'placeholder: "socks5://… или vless://…"' in JS
+    assert 'placeholder: "vless://…"' in JS
     assert "`Снова использовать ${schemeLabel}`" in JS
     assert 'configured ? `${proxySchemeLabel(settings.proxy?.scheme)} configured` : "Прокси не настроен"' in JS
-    assert "Новый proxy (SOCKS5 или VLESS)" in JS
+    assert "Новый proxy (VLESS)" in JS
     for forbidden in ("local_auth", "private_key", "settings.proxy_url", "settings.sidecar.uuid", "settings.sidecar.proxy_url"):
         assert forbidden not in JS
 
@@ -508,13 +516,13 @@ def test_broker_one_time_raw_token_cleanup_and_memory_only_copy():
     assert "state.brokerRawTokenExport = null" in JS
     assert 'document.querySelector("#broker-raw-token")' in JS
     assert "dialog.addEventListener(\"close\", clearBrokerRawToken, { once: true })" in JS
-    assert "clearBrokerRawToken();\n  const meta = routeMeta[route];" in JS
+    assert "clearBrokerRawToken();\n  clearDeviceAccessKeys();\n  const meta = routeMeta[route];" in JS
     assert "window.addEventListener(\"pagehide\", () => {\n  stopExportPolling();\n  clearBrokerRawToken();" in JS
     assert "state.brokerRawToken = result.token" in JS
     assert "state.brokerRawTokenExport = result.export_id" in JS
     assert "await renderRoute();\n        showBrokerRawToken(result);" in JS
     assert "navigator.clipboard.writeText(raw)" in JS
-    assert JS.count("navigator.clipboard") == 2
+    assert JS.count("navigator.clipboard") >= 2
     assert "localStorage" not in JS
     assert "sessionStorage" not in JS
     assert "console." not in JS
@@ -542,8 +550,302 @@ def test_broker_responsive_cards_and_no_ordinary_subscription_clients():
     assert ".checkbox-grid" in CSS
     assert ".raw-token" in CSS
     assert ".export-link" in CSS
-    assert "broker-grid,.broker-form-grid,.checkbox-grid { grid-template-columns:1fr; }" in CSS
+    assert ".broker-grid,.broker-form-grid,.checkbox-grid,.device-form" in CSS
     assert "не являются обычными клиентами 3x-ui" in JS
     assert "renderSubscriptions" not in JS
     assert "/api/admin/subscriptions" not in JS
     assert "client_id" in JS
+
+
+def test_device_panel_status_fields_and_secret_lifecycle():
+    panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
+    assert 'className: "device-access-key key-input"' in panel
+    assert 'type: "password"' in panel
+    assert 'autocomplete: "off"' in panel
+    assert "Sota access key / Device ID" in panel
+    assert "running" in panel
+    assert "authenticated" in panel
+    assert "connected" in panel
+    assert "proxy:" in panel
+    assert "server:" in panel
+    assert "last_check: HTTP" in panel
+    assert "latency_ms" in panel
+    assert "lastCheck.stage" in panel
+    assert "Start только контейнер; HWID активируется после login+Connect." in panel
+    assert "props: { value: state.preferredDeviceServers.get(group.group_id) || current.server || \"\" }" in panel
+    assert "clearKey: true" in panel
+    assert "options.accessInput.value = \"\";" in JS
+    assert "function clearDeviceAccessKeys()" in JS
+    assert "clearDeviceAccessKeys();\n  const meta = routeMeta[route];" in JS
+    assert "clearDeviceAccessKeys();\n  state.csrfToken = null;" in JS
+    assert "device.hwid" not in JS
+    assert "local_auth" not in JS
+
+
+def test_device_start_stop_login_actions_do_not_auto_login_or_connect():
+    panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
+    assert 'start.addEventListener("click", () => run("start", start, {}, { success: "Container запущен без auto login/connect." }));' in panel
+    assert 'stop.addEventListener("click", () => run("stop", stop, {}, { confirmTitle: "Остановить Sota device?"' in panel
+    assert 'run("login", login, body, { clearKey: true' in panel
+    assert "body.access_key = access.value.trim()" in panel
+    start = panel[panel.index('start.addEventListener("click"'):panel.index('stop.addEventListener("click"')]
+    assert 'run("login"' not in start
+    assert 'run("connect"' not in start
+    loader = JS[JS.index("async function runDeviceAction"):JS.index("function openCreateGroupDialog")]
+    assert 'api(`/api/admin/devices/${encodeURIComponent(group.group_id)}/${action}`' in loader
+    assert "withPending(button" in loader
+    assert "await renderRoute()" in loader
+    assert "setTimeout" not in loader
+
+
+def test_device_exact_server_connect_disconnect_and_single_check_refresh():
+    panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
+    assert "function deviceCatalogEntries" in JS
+    assert "server.tag || server.node_id" in JS
+    assert "const allowed = new Set(entries.map((entry) => entry.tag));" in panel
+    assert "if (!allowed.has(exactServer))" in panel
+    assert "{ server: exactServer, confirm: true }" in panel
+    assert 'run("disconnect", disconnect, {}, { confirmTitle: "Disconnect Sota device?"' in panel
+    assert 'run("check", check, {}, { success: "Пинг обновлён; device.list перезагружен." }));' in panel
+    groups = JS[JS.index("async function renderGroups"):JS.index("function customIsAssigned")]
+    assert 'devicePayload = await api("/api/admin/devices")' in groups
+    assert "state.devices = Array.isArray(devicePayload.devices)" in groups
+    assert "renderDevicePanel(group, generation, state.devices.find" in JS
+    assert JS.count('run("check", check') == 1
+
+
+def test_group_create_device_defaults_optional_secret_and_server_preselection():
+    form = JS[JS.index("function openCreateGroupDialog"):JS.index("async function updateGroup")]
+    assert 'id: "new-group-create-device", type: "checkbox"' in form
+    assert "props: { checked: true }" in form
+    assert "create_device: createDevice.checked" in form
+    assert "bodyPayload.country_id = country.value.trim()" in form
+    assert "bodyPayload.access_key = access.value.trim()" in form
+    assert 'id: "new-group-access-key", type: "password"' in form
+    assert "createDevice.checked && exactServer && result.group?.group_id" in form
+    assert "state.preferredDeviceServers.set(result.group.group_id, exactServer)" in form
+    assert 'access.value = "";' in form
+    assert "bodyPayload.server" not in form
+    assert "без auto login/connect" in form
+    assert "container создаётся без auto login/connect" in form.lower()
+    assert "deviceLoginPath" in JS
+
+
+def test_device_responsive_styles():
+    assert ".device-panel" in CSS
+    assert ".device-status" in CSS
+    assert ".device-form" in CSS
+    assert ".device-actions" in CSS
+    assert ".device-check" in CSS
+    assert ".device-form,.device-idle-form" in CSS
+
+
+def test_dashboard_compact_device_cards_load_device_list_and_status():
+    source = JS[JS.index("async function renderDashboard"):JS.index("function serverDisplayName")]
+    assert 'devicePayload = await api("/api/admin/devices")' in source
+    assert "renderDashboardDevices(devices, devicesError)" in source
+    assert 'api("/api/admin/upstream")' not in source
+    assert 'api("/api/admin/latency/refresh")' not in source
+    cards = JS[JS.index("function renderDashboardDevices"):JS.index("async function renderDashboard")]
+    assert "dashboard-device-card" in cards
+    assert "device.running" in cards
+    assert "connected" in cards
+    assert "device.server" in cards
+    assert "device.proxy" in cards
+    assert "lastCheck.ok === true ? \"ok\" : \"error\"" in cards
+    assert "lastCheck.http_status" in cards
+    assert "lastCheck.latency_ms" in cards
+    assert "lastCheck.stage" in cards
+    assert "Включить/Выключить" in cards
+    assert "Обновить пинг" in cards
+    assert "device-access-key" not in cards
+    assert "device-server" not in cards
+    assert "renderLatencyPanel" not in cards
+    assert ".dashboard-devices" in CSS
+    assert ".dashboard-device-card" in CSS
+
+
+def test_dashboard_connected_toggle_disconnects_then_stops_in_order():
+    source = JS[JS.index("async function toggleDashboardDevice"):JS.index("async function checkDashboardDevice")]
+    connected = source.index("device.connected === true")
+    disconnect = source.index("/disconnect`")
+    stop = source.index("/stop`")
+    start = source.index("/start`")
+    connect = source.index("/connect`")
+    assert connected < disconnect < stop < start < connect
+    assert '/disconnect`, { method: "POST", body: {} }' in source
+    assert '/stop`, { method: "POST", body: {} }' in source
+    assert "Device отключён и остановлен." in source
+    assert "await renderRoute()" in source
+    assert "withPending(button" in source
+
+
+def test_dashboard_disconnected_toggle_starts_then_connects_saved_server_only():
+    source = JS[JS.index("async function toggleDashboardDevice"):JS.index("async function checkDashboardDevice")]
+    start = source.index("/start`")
+    connect = source.index("/connect`")
+    assert start < connect
+    assert "body: { server: device.server, confirm: true }" in source
+    assert "body.access_key" not in source
+    assert "body.country_id" not in source
+    assert "body.server" not in source.replace("device.server", "")
+    assert "Device запущен и подключён к сохранённому server." in source
+    assert "login" not in source[source.index("/start`"):source.index("/connect`")]
+
+
+def test_dashboard_toggle_disabled_without_auth_or_saved_server_no_action():
+    cards = JS[JS.index("function renderDashboardDevices"):JS.index("async function renderDashboard")]
+    assert "const allowed = device.authenticated === true && Boolean(device.server)" in cards
+    assert "toggle.disabled = !allowed" in cards
+    assert "Сначала активируйте HWID и выберите сервер в Groups" in cards
+    toggle = JS[JS.index("async function toggleDashboardDevice"):JS.index("async function checkDashboardDevice")]
+    assert toggle.index("device.authenticated !== true || !device.server") < toggle.index("withPending")
+    assert toggle.index("device.authenticated !== true || !device.server") < toggle.index('api(`/api/admin/devices/')
+    assert "device.login" not in toggle
+
+
+def test_dashboard_check_only_connected_once_and_updates_last_check():
+    source = JS[JS.index("async function checkDashboardDevice"):JS.index("function renderDashboardDevices")]
+    assert "device.connected !== true" in source
+    assert source.index("device.connected !== true") < source.index("withPending")
+    assert '/check`, { method: "POST", body: {} }' in source
+    assert "last_check обновлён; device.list перезагружен." in source
+    assert "await renderRoute()" in source
+    assert "setTimeout" not in source
+    assert "setInterval" not in source
+    assert "/api/admin/latency/refresh" not in source
+    cards = JS[JS.index("function renderDashboardDevices"):JS.index("async function renderDashboard")]
+    assert "check.disabled = !connected" in cards
+    assert "Ping доступен только при connected" in cards
+    assert JS.count('check.addEventListener("click", () => checkDashboardDevice') == 1
+
+
+def test_device_idle_default_mapping_checked_15_minutes_and_payload():
+    panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
+    assert 'id: `device-idle-enabled-${group.group_id}`, type: "checkbox"' in panel
+    assert "current.auto_stop !== false" in panel
+    assert "idleMinutesFromSeconds(current.idle_seconds) || 15" in panel
+    assert "Останавливать при неактивности" in panel
+    assert "minutes (0=выключено, 1–10080)" in panel
+    save = JS[JS.index("async function saveDeviceIdle"):JS.index("function renderDevicePanel")]
+    assert "idleSecondsFromMinutes(minutes)" in save
+    assert "auto_stop: enabled" in save
+    assert "idle_seconds: enabled ? idleSecondsFromMinutes(minutes) : 0" in save
+    assert "auto_stop: enabled, idle_seconds: enabled ? idleSecondsFromMinutes(minutes) : 0" in save
+    assert '/idle`, {' in save
+    assert "withPending(button" in save
+    assert "await renderRoute()" in save
+    assert "Running state сразу не меняется; HWID сохраняется." in panel
+    assert "setTimeout" not in save
+    assert "setInterval" not in save
+
+
+def test_device_idle_checkbox_off_payload_and_conversion_bounds():
+    save = JS[JS.index("async function saveDeviceIdle"):JS.index("function renderDevicePanel")]
+    assert "const enabled = enabledInput.checked" in save
+    assert "enabled ? idleSecondsFromMinutes(minutes) : 0" in save
+    assert "minutes < 1 || minutes > 10080" in save
+    assert "Number.isInteger(minutes)" in save
+    assert "minutes от 1 до 10080" in save
+    assert "function idleMinutesFromSeconds" in JS
+    assert "Math.round(value / 60)" in JS
+    assert "function idleSecondsFromMinutes" in JS
+    assert "Math.round(Number(minutes) * 60)" in JS
+    assert "/start`" not in save
+    assert "/stop`" not in save
+    assert "/check`" not in save
+
+
+def test_dashboard_auto_stop_status_uses_sanitized_fields_only():
+    cards = JS[JS.index("function renderDashboardDevices"):JS.index("async function renderDashboard")]
+    assert "device.auto_stop === true" in cards
+    assert "idleMinutesFromSeconds(device.idle_seconds) || 15" in cards
+    assert 'Auto-stop' in cards
+    assert ': "off"' in cards
+    assert "last_activity" not in cards
+    assert "device.access_key" not in cards
+    assert "device.hwid" not in cards
+    assert ".device-idle-form" in CSS
+    assert ".device-idle-form,.pool-filters { grid-template-columns:1fr; }" in CSS
+
+
+def test_unassigned_pool_unifies_nodes_without_autogroups_and_duplicates():
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    assert "function createUnassignedPool" in pool
+    assert "assignedGroup: null" in JS
+    assert "assignedGroup: group" in JS
+    assert "без автогрупп" in pool
+    assert "Unassigned pool" in pool
+    assert "entry.assignedGroup" in pool
+    assert "options.assignedGroup" in JS
+    assert 'makeBadge("Unassigned", "neutral")' in JS
+    assert "Nodes этой группы находятся в unified pool." in JS
+    active = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    assert "createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar)" in active
+    assert "dom(\"details\", { className: \"group-nodes\"" not in active
+
+
+def test_unassigned_pool_search_country_address_latency_status_custom_filters():
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    for element_id in (
+        "unassigned-search",
+        "unassigned-country",
+        "unassigned-latency",
+        "unassigned-status",
+        "unassigned-custom",
+        "unassigned-hide-assigned",
+    ):
+        assert f'id: "{element_id}"' in pool
+    assert "Search node/country/address" in pool
+    assert "server.address" in JS
+    assert "function poolLatencyMatches" in JS
+    assert 'filter === "no-data"' in JS
+    assert 'filter === "good"' in JS
+    assert 'filter === "medium"' in JS
+    assert 'filter === "bad"' in JS
+    assert "value <= 250" in JS
+    assert "value > 250 && value < 400" in JS
+    assert "value >= 400" in JS
+    assert 'custom.value === "custom" ? entry.server.custom === true' in pool
+    assert 'status.value === "error"' in pool
+    assert "hideAssigned.checked" in pool
+
+
+def test_unassigned_pool_country_blocks_select_visible_and_sticky_assignment():
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    assert 'className: "pool-country", props: { open: true }' in pool
+    assert "Выбрать текущую страну" in pool
+    assert "Выбрать все видимые" in pool
+    assert "Снять выбор" in pool
+    assert "selectedNodes.add(entry.server.node_id)" in pool
+    assert "selectedNodes.clear()" in pool
+    assert "poolCount.textContent" in pool
+    assert "assignmentBar" in pool
+    assert "assignment-sticky" in JS
+    assert "selectionCount.textContent = `Выбрано: ${selectedNodes.size}`" in JS
+    assert 'id: "assignment-target"' in JS
+    assert ".assignment-sticky { position:sticky;" in CSS
+    assert ".pool-filters" in CSS
+    assert ".pool-country" in CSS
+
+
+def test_unassigned_pool_empty_and_408_states():
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    assert "Unassigned pool пуст" in pool
+    assert "После import новые nodes появятся здесь без автогрупп." in pool
+    assert "Ничего не найдено" in pool
+    assert "Новых запросов нет" in pool
+    assert 'response.status === 408' in JS
+    assert "Каталог не получен (408)" in JS
+    assert "автоматического retry нет" in JS
+
+
+def test_servers_renamed_keys_and_no_socks_text_anywhere():
+    assert 'data-route="servers"' in HTML
+    assert "Ключи для панелей" in HTML
+    assert "Ключи" in HTML
+    assert 'title: "Ключи для панелей"' in JS
+    assert "SOCKS5" not in JS
+    assert "socks5" not in JS
+    assert 'placeholder: "vless://…"' in JS
+    assert 'return "VLESS";' in JS

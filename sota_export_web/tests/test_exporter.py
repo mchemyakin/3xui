@@ -102,6 +102,96 @@ def test_api_transport_error_stops_without_domain_fallback(fake_api):
     assert calls == ["meow5g.com"]
 
 
+@pytest.mark.parametrize(
+    ("path", "stage", "expected_calls"),
+    [
+        (
+            "/api/v1/public/subscription/profile",
+            "profile",
+            [("meow5g.com", "/api/v1/public/subscription/profile")],
+        ),
+        (
+            "/api/v1/public/connection/list",
+            "connection_list",
+            [
+                ("meow5g.com", "/api/v1/public/subscription/profile"),
+                ("meow5g.com", "/api/v1/public/connection/list"),
+            ],
+        ),
+    ],
+)
+def test_http_408_has_stage_30s_timeout_and_single_retry(
+    fake_api, path, stage, expected_calls, monkeypatch
+):
+    calls = []
+    sleeps = []
+
+    async def instant_sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", instant_sleep)
+
+    def handler(request):
+        calls.append(request)
+        if request.url.path == path:
+            return httpx.Response(408, json={"error": f"timeout {TEST_KEY}"})
+        return fake_api.handler(request)
+
+    with pytest.raises(ExportError) as error:
+        asyncio.run(
+            export_subscription(
+                TEST_KEY,
+                TEST_DEVICE,
+                transport=httpx.MockTransport(handler),
+            )
+        )
+
+    message = str(error.value)
+    assert "Временный timeout API" in message
+    assert f"этапе {stage} (HTTP 408)" in message
+    assert "Один автоматический повтор запроса также не удался" in message
+    assert TEST_KEY not in message
+    assert [(request.url.host, request.url.path) for request in calls] == [
+        *expected_calls, expected_calls[-1],
+    ]
+    assert sleeps == [3.0]
+    for request in calls:
+        assert request.extensions["timeout"] == {
+            "connect": 30.0,
+            "read": 30.0,
+            "write": 30.0,
+            "pool": 30.0,
+        }
+
+
+def test_http_408_succeeds_after_single_retry(fake_api, monkeypatch):
+    attempts = []
+
+    async def instant_sleep(delay):
+        pass
+
+    monkeypatch.setattr(asyncio, "sleep", instant_sleep)
+
+    def handler(request):
+        if request.url.path == "/api/v1/public/subscription/profile":
+            attempts.append(request)
+            if len(attempts) == 1:
+                return httpx.Response(408)
+        return fake_api.handler(request)
+
+    result = asyncio.run(
+        export_subscription(
+            TEST_KEY,
+            TEST_DEVICE,
+            progress=lambda *args: None,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+
+    assert len(attempts) == 2
+    assert len(result.records) == 2
+
+
 def test_api_error_does_not_echo_access_key():
     def handler(request):
         return httpx.Response(401, json={"error": f"bad key {TEST_KEY}"})

@@ -25,24 +25,28 @@ from .cli import (
 from .groups import GROUPS, GROUP_BY_ID
 from .helper_broker import HelperBroker
 from .helper_custom import CustomUpstreamStore, custom_vless_to_xray
+from .helper_device_lifecycle import DeviceLifecycleManager
 from .helper_devices import (
-    FLEET_PROXY_PORTS,
     DeviceProxyStore,
+    proxy_port_for_group,
     binding_dto,
     bindings_dto,
 )
 from .helper_groups import (
     GroupLayoutStore,
+    empty_layout,
     evaluate_auto,
     evaluate_quarantine,
     group_dto,
     merge_new_group_xray,
     node_index,
+    remove_group_xray,
     render_dynamic_gateway,
     sync_managed_xray_routes,
     unassigned_nodes,
 )
 from .helper_latency import LatencyManager
+from .helper_pool import PoolStore
 from .helper_sanitize import HelperError, sanitized_error
 from .local_override import LocalXrayOverride
 from .sources import SotaExportProvider, SourceError, validate_generation
@@ -97,6 +101,7 @@ _OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _CLIENT_ID = re.compile(r"core:group-[1-5]|additional:group-[1-9][0-9]*:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _MUTATING_METHODS = frozenset({
     "generation.import",
+    "generation.import_pool",
     "generation.apply",
     "generation.rollback",
     "selection.set",
@@ -110,6 +115,7 @@ _MUTATING_METHODS = frozenset({
     "inbound.rename_display",
     "group.create",
     "group.update",
+    "group.delete",
     "group.auto_enable_all",
     "custom.import",
     "custom.update",
@@ -119,6 +125,13 @@ _MUTATING_METHODS = frozenset({
     "client.sync_additional_attachments",
     "inbound.sync_dynamic_routes",
     "device.bind_proxy",
+    "device.provision",
+    "device.start",
+    "device.stop",
+    "device.login",
+    "device.connect",
+    "device.disconnect",
+    "device.set_idle",
     "broker.server.create",
     "broker.client.create",
     "broker.client.attach",
@@ -523,6 +536,7 @@ class HelperAPI:
         self.selections = SelectionStore(helper_root)
         self.operations = OperationStore(helper_root)
         self.custom_upstreams = CustomUpstreamStore(helper_root)
+        self.pool = PoolStore(helper_root / "pools")
         self.device_proxies = DeviceProxyStore(helper_root)
         self.group_layouts = GroupLayoutStore(helper_root, self.selections)
         self.group_layouts.extra_nodes = self.custom_upstreams.node_index()
@@ -539,6 +553,13 @@ class HelperAPI:
             custom_xray_config_path=getattr(
                 self.deployment, "custom_xray_config_path", DEFAULT_CUSTOM_XRAY_CONFIG
             ),
+        )
+        self.device_lifecycle = DeviceLifecycleManager(
+            Path("/var/lib/sota-devices"),
+            Path("/opt/sota-device-pilot"),
+            backup=self.backups.create,
+            backup_state=self._backup_legacy_client_state,
+            binding_metadata_root=helper_root / "devices",
         )
         self.poland_override_path = (
             Path(poland_override_path)
@@ -567,13 +588,19 @@ class HelperAPI:
                 latency_options["rng"] = latency_rng
             latency = LatencyManager(self.state_root, self.generations, **latency_options)
         self.latency = latency
-        self.latency.custom_targets = self.custom_upstreams.latency_targets
+        self.latency.custom_targets = self._all_custom_targets
         self.latency.after_commit = self._auto_evaluate
         self.latency.route_streaks_reset = self._reset_route_streaks
         self.xray_config_path = Path(xray_config_path)
         self.xray_key_runner = xray_key_runner or XrayRunner()
         self.xray_test_runner = xray_test_runner or XrayRunner()
         self.broker = HelperBroker(self)
+
+    def _all_custom_targets(self) -> dict[str, dict[str, str]]:
+        return {
+            **self.pool.latency_targets(),
+            **self.custom_upstreams.latency_targets(),
+        }
 
     def _api(self) -> Any:
         if self._xui_api is None:
@@ -608,6 +635,7 @@ class HelperAPI:
                 "system.status": self.system_status,
                 "upstream.catalog": self.upstream_catalog,
                 "generation.import": self.generation_import,
+                "generation.import_pool": self.generation_import_pool,
                 "generation.apply": self.generation_apply,
                 "generation.rollback": self.generation_rollback,
                 "selection.set": self.selection_set,
@@ -626,6 +654,15 @@ class HelperAPI:
                 "latency.settings_set": self.latency_settings_set,
                 "inbound.rename_display": self.inbound_rename_display,
                 "inbound.sync_dynamic_routes": self.inbound_sync_dynamic_routes,
+                "device.list": self.device_list,
+                "device.provision": self.device_provision,
+                "device.start": self.device_start,
+                "device.stop": self.device_stop,
+                "device.login": self.device_login,
+                "device.connect": self.device_connect,
+                "device.disconnect": self.device_disconnect,
+                "device.check": self.device_check,
+                "device.set_idle": self.device_set_idle,
                 "device.bind_proxy": self.device_bind_proxy,
                 "broker.server.list": self.broker.server_list,
                 "broker.server.create": self.broker.server_create,
@@ -644,6 +681,7 @@ class HelperAPI:
                 "group.catalog": self.group_list,
                 "group.create": self.group_create,
                 "group.update": self.group_update,
+                "group.delete": self.group_delete,
                 "group.auto_enable_all": self.group_auto_enable_all,
                 "custom.list": self.custom_list,
                 "custom.import": self.custom_import,
@@ -682,8 +720,12 @@ class HelperAPI:
         ):
             raise HelperError("invalid_request")
         try:
+            fingerprint_params = copy.deepcopy(params)
+            for secret_key in ("access_key", "key_file"):
+                if secret_key in fingerprint_params:
+                    fingerprint_params[secret_key] = "<redacted>"
             fingerprint = hashlib.sha256(json.dumps(
-                {"method": method, "params": params},
+                {"method": method, "params": fingerprint_params},
                 ensure_ascii=False,
                 sort_keys=True,
                 allow_nan=False,
@@ -807,16 +849,20 @@ class HelperAPI:
     def _snapshots(self, generation_id: str) -> tuple[Any, ...]:
         return load_staged_generation(self.generations, generation_id)
 
+    def _extra_nodes(self) -> dict[str, dict[str, Any]]:
+        return {**self.custom_upstreams.node_index(), **self.pool.node_index()}
+
     def _nodes(self, generation_id: str) -> dict[str, dict[str, Any]]:
-        self.group_layouts.extra_nodes = self.custom_upstreams.node_index()
-        return {**node_index(self._snapshots(generation_id)), **self.group_layouts.extra_nodes}
+        self.group_layouts.extra_nodes = self._extra_nodes()
+        pool_nodes = self.pool.node_index()
+        return {**node_index(self._snapshots(generation_id)), **self.group_layouts.extra_nodes, **pool_nodes}
 
     def _layout(self, generation_id: str) -> list[dict[str, Any]]:
-        self.group_layouts.extra_nodes = self.custom_upstreams.node_index()
+        self.group_layouts.extra_nodes = self._extra_nodes()
         return self.group_layouts.get(generation_id, self._snapshots(generation_id))
 
     def _quarantine(self, generation_id: str) -> dict[str, dict[str, Any]]:
-        self.group_layouts.extra_nodes = self.custom_upstreams.node_index()
+        self.group_layouts.extra_nodes = self._extra_nodes()
         return self.group_layouts.quarantine(generation_id, self._snapshots(generation_id))
 
     def _selections_for(self, generation_id: str) -> dict[str, dict[str, str]]:
@@ -851,6 +897,7 @@ class HelperAPI:
             layout,
             quarantine=quarantine,
             extra_nodes=self.custom_upstreams.node_index(),
+            pool_nodes=self.pool.node_index(),
         )
 
     @staticmethod
@@ -1000,6 +1047,15 @@ class HelperAPI:
         self.group_layouts.extra_nodes = self.custom_upstreams.node_index()
         return {"node_id": node_id, "deleted": True}
 
+    def _pool_dto(self) -> dict[str, Any] | None:
+        active = self.pool.active_id()
+        if active is None:
+            return None
+        return {
+            "pool_id": active,
+            "counts": self.pool.load(active)["counts"],
+        }
+
     def group_list(self, params: dict[str, Any]) -> dict[str, Any]:
         _params(params)
         active_id = self.generations.active_id()
@@ -1008,11 +1064,13 @@ class HelperAPI:
                 "active_generation_id": None, "groups": [], "unassigned": [],
                 "selections": {}, "route_mode": self.latency.route_mode(),
                 "device_binding": bindings_dto(self.device_proxies.all()),
+                "pool": self._pool_dto(),
             }
         return {
             "active_generation_id": active_id,
             "route_mode": self.latency.route_mode(),
             "device_binding": bindings_dto(self.device_proxies.all()),
+            "pool": self._pool_dto(),
             **self._generation_layout_catalog(active_id),
         }
 
@@ -1036,8 +1094,54 @@ class HelperAPI:
             "active_generation_id": active_id,
             "route_mode": self.latency.route_mode(),
             "device_binding": bindings_dto(self.device_proxies.all()),
+            "pool": self._pool_dto(),
             "selections": self._selections_for(active_id) if active_id else {},
             "generations": generations,
+        }
+
+    def generation_import_pool(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(
+            params,
+            required=("connection_list", "sing_box_outbounds"),
+            optional=("pool_id",),
+        )
+        sizes = [
+            _json_size(params["connection_list"]),
+            _json_size(params["sing_box_outbounds"]),
+        ]
+        if any(size > MAX_IMPORT_DOCUMENT_BYTES for size in sizes) or sum(sizes) > MAX_IMPORT_TOTAL_BYTES:
+            raise HelperError("request_too_large")
+        temporary_root = self.state_root / "tmp"
+        _private_dir(temporary_root)
+        active_before = self.generations.active_id()
+        try:
+            with tempfile.TemporaryDirectory(dir=temporary_root, prefix="pool-import-") as temporary:
+                export_dir = Path(temporary)
+                os.chmod(export_dir, 0o700)
+                _atomic_write(
+                    export_dir / "connection-list.json",
+                    _json_bytes(params["connection_list"]),
+                )
+                _atomic_write(
+                    export_dir / "sing-box-outbounds.json",
+                    _json_bytes(params["sing_box_outbounds"]),
+                )
+                provider = SotaExportProvider(export_dir)
+                document = self.pool.import_provider(params.get("pool_id"), provider)
+        except HelperError:
+            raise
+        except (OSError, ValueError, TypeError, SourceError, StateError):
+            raise HelperError("validation_failed") from None
+        if self.generations.active_id() != active_before:
+            raise HelperError("internal_error")
+        return {
+            "pool_id": document["pool_id"],
+            "active_pool_id": self.pool.active_id(),
+            "active_generation_id": active_before,
+            "counts": document["counts"],
+            "groups_created": 0,
+            "inbounds_created": 0,
+            "staged": True,
         }
 
     def generation_import(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1085,7 +1189,7 @@ class HelperAPI:
                         actual_id, provider, snapshots
                     )
                     if active_before is None:
-                        imported_layout = self.group_layouts.get(actual_id, snapshots)
+                        imported_layout = empty_layout()
                         self.group_layouts.save(actual_id, snapshots, imported_layout)
                     else:
                         imported_layout = self.group_layouts.copy_for_import(
@@ -1116,7 +1220,11 @@ class HelperAPI:
             "unassigned_count": len(unassigned_nodes(imported_layout, self._nodes(actual_id))),
         }
 
-    def _assert_active(self, expected: Any) -> str:
+    def _assert_active(self, expected: Any) -> str | None:
+        if expected is None:
+            if self.generations.active_id() is not None:
+                raise HelperError("stale_conflict")
+            return None
         expected = _string(expected, maximum=128)
         if self.generations.active_id() != expected:
             raise HelperError("stale_conflict")
@@ -1284,7 +1392,7 @@ class HelperAPI:
     def _activate_candidate(
         self,
         target: str,
-        expected: str,
+        expected: str | None,
         *,
         rollback: bool,
     ) -> dict[str, Any]:
@@ -1347,6 +1455,60 @@ class HelperAPI:
             raise HelperError("xui_error")
         return document
 
+    def device_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        _params(params)
+        return self.device_lifecycle.list()
+
+    def _require_device_group(self, params: dict[str, Any]) -> str:
+        group_id = params.get("group_id")
+        active_id = self.generations.active_id()
+        if active_id is None or not any(
+            group["group_id"] == group_id for group in self._layout(active_id)
+        ):
+            raise HelperError("not_found")
+        return group_id
+
+    def device_provision(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.provision(params)
+
+    def device_start(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.start(params)
+
+    def device_stop(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.stop(params)
+
+    def device_login(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.login(params)
+
+    def device_connect(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.connect(params)
+
+    def device_disconnect(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.disconnect(params)
+
+    def device_check(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._require_device_group(params)
+        return self.device_lifecycle.check(params)
+
+    def device_set_idle(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(
+            params,
+            required=("device_id", "auto_stop", "idle_seconds"),
+        )
+        group_id = params["device_id"]
+        active_id = self.generations.active_id()
+        if active_id is None or not any(
+            group["group_id"] == group_id for group in self._layout(active_id)
+        ):
+            raise HelperError("not_found")
+        return self.device_lifecycle.set_idle(params)
+
     def device_bind_proxy(self, params: dict[str, Any]) -> dict[str, Any]:
         params = _params(
             params,
@@ -1360,7 +1522,7 @@ class HelperAPI:
         if (
             managed_group_for_remark(group_id) is None
             or isinstance(params["proxy_port"], bool)
-            or params["proxy_port"] != FLEET_PROXY_PORTS.get(group_id)
+            or params["proxy_port"] != proxy_port_for_group(group_id)
         ):
             raise HelperError("invalid_request")
         active_id = self.generations.active_id()
@@ -1370,7 +1532,7 @@ class HelperAPI:
         group = next((item for item in layout if item["group_id"] == group_id), None)
         if group is None:
             raise HelperError("not_found")
-        if not self.device_proxies.provisioned(device_id):
+        if not self.device_proxies.connected(device_id):
             raise HelperError("conflict")
         existing = self.device_proxies.binding_for(group_id)
         binding = {
@@ -1455,7 +1617,14 @@ class HelperAPI:
         }
 
     def group_create(self, params: dict[str, Any]) -> dict[str, Any]:
-        params = _params(params, required=("display_name",))
+        params = _params(
+            params,
+            required=("display_name",),
+            optional=("create_device", "country_id"),
+        )
+        create_device = params.get("create_device", False)
+        if not isinstance(create_device, bool):
+            raise HelperError("invalid_request")
         active_id = self.generations.active_id()
         if active_id is None:
             raise HelperError("not_found")
@@ -1528,7 +1697,23 @@ class HelperAPI:
             template_updated = True
             self._api().update_xray_template(candidate, test_url)
             verified, _ = self._api().get_xray_template()
-            if verified != candidate:
+            candidate_rules = candidate.get("routing", {}).get("rules")
+            verified_rules = verified.get("routing", {}).get("rules")
+            if isinstance(candidate_rules, list) and isinstance(verified_rules, list):
+                candidate_compare = copy.deepcopy(candidate)
+                verified_compare = copy.deepcopy(verified)
+                candidate_compare["routing"]["rules"] = [
+                    rule for rule in candidate_rules
+                    if not isinstance(rule, dict) or rule.get("outboundTag") != "api"
+                ]
+                verified_compare["routing"]["rules"] = [
+                    rule for rule in verified_rules
+                    if not isinstance(rule, dict) or rule.get("outboundTag") != "api"
+                ]
+            else:
+                candidate_compare = candidate
+                verified_compare = verified
+            if verified_compare != candidate_compare:
                 raise HelperError("xui_error")
             if self.generations.active_id() != active_id:
                 raise HelperError("stale_conflict")
@@ -1547,11 +1732,17 @@ class HelperAPI:
             except Exception:
                 pass
             raise HelperError("xui_error") from None
-        return {
+        result = {
             "group": group_dto(group),
             "changed": True,
             "backup_id": backup["backup_id"],
         }
+        if create_device:
+            result["device"] = self.device_lifecycle.provision({
+                "group_id": group["group_id"],
+                "country_id": params.get("country_id", group["display_name"]),
+            })["device"]
+        return result
 
     def group_update(self, params: dict[str, Any]) -> dict[str, Any]:
         params = _params(
@@ -1626,6 +1817,119 @@ class HelperAPI:
             "unassigned_node_ids": unassigned_nodes(updated, nodes),
             "changed": True,
             "backup_id": backup["backup_id"],
+        }
+
+    def group_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(
+            params,
+            required=("group_id", "expected_active_id", "confirm"),
+        )
+        if params["confirm"] is not True:
+            raise HelperError("invalid_request")
+        group_id = _string(params["group_id"], maximum=32)
+        if not re.fullmatch(r"group-[1-9][0-9]*", group_id):
+            raise HelperError("invalid_request")
+        if group_id in {group.group_id for group in GROUPS}:
+            raise HelperError("invalid_request")
+        expected = self._assert_active(params["expected_active_id"])
+        snapshots = self._snapshots(expected)
+        nodes = self._nodes(expected)
+        layout = self.group_layouts.get(expected, snapshots)
+        group = next((item for item in layout if item["group_id"] == group_id), None)
+        if group is None:
+            raise HelperError("not_found")
+        updated = [item for item in copy.deepcopy(layout) if item["group_id"] != group_id]
+        try:
+            inbounds = self._api().list_inbounds()
+        except Exception:
+            raise HelperError("xui_error") from None
+        matches = [
+            inbound for inbound in inbounds
+            if managed_group_for_remark(inbound.get("remark")) == group_id
+        ]
+        if len(matches) > 1:
+            raise HelperError("xui_error")
+        original_config, test_url = self._api().get_xray_template()
+        candidate_xray = remove_group_xray(original_config, group_id)
+        deleted_inbound = None
+        template_updated = False
+        try:
+            _test_xray_config(candidate_xray, self.xray_test_runner)
+            template_updated = True
+            self._api().update_xray_template(candidate_xray, test_url)
+            verified, _ = self._api().get_xray_template()
+            candidate_rules = candidate_xray.get("routing", {}).get("rules")
+            verified_rules = verified.get("routing", {}).get("rules")
+            if isinstance(candidate_rules, list) and isinstance(verified_rules, list):
+                candidate_compare = copy.deepcopy(candidate_xray)
+                verified_compare = copy.deepcopy(verified)
+                candidate_compare["routing"]["rules"] = [
+                    rule for rule in candidate_rules
+                    if not isinstance(rule, dict) or rule.get("outboundTag") != "api"
+                ]
+                verified_compare["routing"]["rules"] = [
+                    rule for rule in verified_rules
+                    if not isinstance(rule, dict) or rule.get("outboundTag") != "api"
+                ]
+            else:
+                candidate_compare = candidate_xray
+                verified_compare = verified
+            if verified_compare != candidate_compare:
+                raise HelperError("xui_error")
+            if matches:
+                inbound_id = matches[0].get("id")
+                if isinstance(inbound_id, bool) or not isinstance(inbound_id, int):
+                    raise HelperError("xui_error")
+                self._api().delete_inbound(inbound_id)
+                deleted_inbound = matches[0]
+                remaining = [
+                    inbound for inbound in self._api().list_inbounds()
+                    if managed_group_for_remark(inbound.get("remark")) == group_id
+                ]
+                if remaining:
+                    raise HelperError("xui_error")
+            if self.generations.active_id() != expected:
+                raise HelperError("stale_conflict")
+            candidate = self._render(expected, layout=updated)
+            invariants = self._invariant_snapshot()
+            deployed = self._deploy_candidate(
+                candidate,
+                finalize=lambda: self.group_layouts.save(expected, snapshots, updated),
+                layout=updated,
+            )
+            if self._invariant_snapshot() != invariants:
+                raise HelperError("internal_error")
+        except Exception:
+            try:
+                if template_updated:
+                    self._api().update_xray_template(original_config, test_url)
+                if deleted_inbound is not None and group.get("reality") is not None:
+                    desired = empty_managed_inbound(
+                        group_id,
+                        group["public_port"],
+                        private_key=group["reality"]["private_key"],
+                        public_key=group["reality"]["public_key"],
+                        short_id=group["reality"]["short_id"],
+                    )
+                    self._api().add_inbound(desired)
+            except Exception:
+                pass
+            raise HelperError("xui_error") from None
+        binding = self.device_proxies.binding_for(group_id)
+        if binding is not None:
+            self.device_proxies.remove(group_id)
+        device = None
+        if (self.device_lifecycle.state_root / group_id).exists():
+            device = self.device_lifecycle.delete({
+                "group_id": group_id,
+                "confirm": True,
+            })
+        return {
+            "group_id": group_id,
+            "unassigned_node_ids": unassigned_nodes(updated, nodes),
+            "changed": True,
+            "backup_id": deployed["backup_id"],
+            "device": device,
         }
 
     def group_auto_enable_all(self, params: dict[str, Any]) -> dict[str, Any]:

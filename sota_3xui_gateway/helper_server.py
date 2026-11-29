@@ -190,11 +190,14 @@ def main() -> int:
         server.use_systemd_socket()
     try:
         api.latency.start_scheduler()
+        if os.environ.get("SOTA_DEVICE_IDLE_WATCHDOG") == "1":
+            api.device_lifecycle.start_watchdog()
         server.serve_forever()
     except KeyboardInterrupt:
         return 0
     finally:
         api.latency.stop_scheduler()
+        api.device_lifecycle.stop_watchdog()
         server.close()
     return 0
 

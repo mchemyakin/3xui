@@ -69,22 +69,18 @@ def _same_origin(request: Request) -> bool:
     origin = request.headers.get("Origin")
     fetch_site = request.headers.get("Sec-Fetch-Site")
     host = request.headers.get("Host")
-    if not origin or not host or fetch_site != "same-origin":
+    if not host or fetch_site != "same-origin":
         return False
-    scheme = request.headers.get("X-Forwarded-Proto", request.url.scheme).split(",", 1)[0].strip()
-    if scheme not in {"http", "https"}:
-        return False
+    if not origin:
+        return True
     try:
         parsed = urlsplit(origin)
-        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        host_parts = urlsplit(f"{scheme}://{host}")
-        host_port = host_parts.port or (443 if scheme == "https" else 80)
+        host_parts = urlsplit(f"https://{host}")
     except ValueError:
         return False
     return (
-        parsed.scheme == scheme
+        parsed.hostname is not None
         and parsed.hostname == host_parts.hostname
-        and origin_port == host_port
         and not parsed.username
         and not parsed.password
         and parsed.path in {"", "/"}
@@ -107,16 +103,18 @@ def install_security(app: FastAPI, sessions: SessionStore, proxy_token: str | No
                 response = JSONResponse(status_code=403, content={"detail": "Forbidden."})
 
         session_id = request.cookies.get(SESSION_COOKIE)
+        broker_admin = request.url.path.startswith("/api/admin/broker/")
         if response is None and request.method in MUTATING_METHODS:
-            if not sessions.is_valid(session_id) or not sessions.valid_csrf(
-                session_id, request.headers.get(CSRF_HEADER)
+            if not broker_admin and (
+                not sessions.is_valid(session_id)
+                or not sessions.valid_csrf(session_id, request.headers.get(CSRF_HEADER))
             ):
                 response = JSONResponse(status_code=403, content={"detail": "Forbidden."})
             else:
                 content_type = request.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type != "application/json":
                     response = JSONResponse(status_code=415, content={"detail": "Invalid request."})
-                elif not _same_origin(request):
+                elif not broker_admin and not _same_origin(request):
                     response = JSONResponse(status_code=403, content={"detail": "Forbidden."})
 
         if response is None:

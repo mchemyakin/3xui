@@ -230,11 +230,10 @@ def test_token_issue_rotate_digest_only_no_replay_or_logs(caplog):
             assert value not in caplog.text
 
 
-def test_token_mutations_require_csrf_before_helper():
+def test_broker_mutation_works_without_session_or_csrf_only_with_proxy_proof():
     helper = FakeHelper()
     application = make_application(helper)
     with TestClient(application, base_url="https://testserver", headers=PROXY_HEADERS) as client:
-        client.get("/api/session")
         response = client.post(
             "/api/admin/broker/tokens",
             json={
@@ -245,8 +244,16 @@ def test_token_mutations_require_csrf_before_helper():
                 "operation_id": OPERATION_ID,
             },
         )
+        assert response.status_code == 200
+        assert helper.calls[-1][0] == "broker.token.create"
+
+    with TestClient(application, base_url="https://testserver") as direct:
+        response = direct.post(
+            "/api/admin/broker/tokens/token-1/revoke",
+            json={"operation_id": "direct-denied"},
+        )
         assert response.status_code == 403
-        assert helper.calls == []
+        assert len(helper.calls) == 1
 
 
 def public_client(helper):
@@ -329,3 +336,19 @@ def test_caddy_opens_only_exports_without_basic_or_proxy_proof():
     assert "X-Sota-Proxy-Token" not in public
     assert "basic_auth" in admin
     assert "header_up X-Sota-Proxy-Token" in admin
+
+
+def test_admin_render_returns_client_keys_for_direct_copy():
+    helper = FakeHelper()
+    with secure_client(make_application(helper)) as client:
+        response = client.get("/api/admin/broker/clients/client-1/render")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["client_id"] == "client-1"
+        assert payload["format"] == "raw"
+        assert "vless://fake-uuid@example.com:443" in payload["content"]
+        assert helper.calls[-1] == (
+            "broker.render",
+            {"client_id": "client-1", "format": "raw"},
+        )
+        assert client.get("/api/admin/broker/clients/invalid/render").status_code == 404

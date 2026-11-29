@@ -1,0 +1,44 @@
+[Unit]
+Description=Stop idle Sota Docker devices without network probes
+After=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+ExecStart=/opt/sota-device-pilot/device-idle.sh
+Restart=no
+TimeoutStopSec=30
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/opt/sota-device-pilot
+ReadWritePaths=/var/lib/sota-devices /run/docker.sock
+MemoryMax=64M
+CPUQuota=5%
+TasksMax=32
+LimitNOFILE=256
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sota-device-idle
+
+[Install]
+WantedBy=multi-user.target
