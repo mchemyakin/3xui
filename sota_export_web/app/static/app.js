@@ -3,6 +3,7 @@ const pageTitle = document.querySelector("#page-title");
 const pageKicker = document.querySelector("#page-kicker");
 const pageDescription = document.querySelector("#page-description");
 const refreshButton = document.querySelector("#refresh-view");
+const logoutButton = document.querySelector("#logout-view");
 const sessionBadge = document.querySelector("#session-badge");
 const toastRegion = document.querySelector("#toast-region");
 const modalRoot = document.querySelector("#modal-root");
@@ -2912,6 +2913,17 @@ window.addEventListener("pagehide", () => {
   clearDeviceAccessKeys();
   state.csrfToken = null;
 });
+logoutButton.addEventListener("click", () => withPending(logoutButton, async () => {
+  try {
+    await api("/api/logout", { method: "POST", body: {} });
+  } finally {
+    stopExportPolling();
+    closeDialogs();
+    clearDeviceAccessKeys();
+    state.csrfToken = null;
+    window.location.reload();
+  }
+}));
 refreshButton.addEventListener("click", () => withPending(refreshButton, renderRoute));
 
 async function bootstrap() {

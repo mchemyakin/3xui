@@ -99,6 +99,25 @@ def test_group_create_empty_inbound_ports_backup_and_client_preservation(helper_
     assert "private_key" not in json.dumps(listed)
 
 
+def test_group_create_accepts_panel_stripping_empty_fallbacks(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    original_add = api.add_inbound
+
+    def strip_empty_fallbacks(inbound):
+        inbound = copy.deepcopy(inbound)
+        settings = json.loads(inbound["settings"])
+        settings.pop("fallbacks", None)
+        inbound["settings"] = json.dumps(settings)
+        return original_add(inbound)
+
+    api.add_inbound = strip_empty_fallbacks
+    created = helper.handle(request("group.create", {"display_name": "Panel normalization"}))
+
+    assert created["ok"] is True, created
+    actual = next(item for item in api.inbounds if item["remark"] == "group-6")
+    assert "fallbacks" not in json.loads(actual["settings"])
+
+
 def test_group_create_skips_existing_public_port_and_rolls_back_failed_xray(helper_setup):
     helper, _, backups, api, *_ = helper_setup
     foreign = {

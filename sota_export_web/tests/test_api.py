@@ -77,6 +77,16 @@ def test_scan_session_download_and_delete(fake_api):
         assert client.get(f"/api/scans/{job_id}").status_code == 404
 
 
+def test_logout_invalidates_session_and_clears_browser_state(fake_api):
+    with make_client(fake_api) as client:
+        response = client.post("/api/logout", json={})
+        assert response.status_code == 200
+        assert response.json() == {"status": "logged_out"}
+        assert "clear-site-data" in response.headers
+        assert "max-age=0" in response.headers["set-cookie"].lower()
+        assert client.post("/api/scans", json={"access_key": TEST_KEY}).status_code == 403
+
+
 def test_result_is_not_available_to_another_session(fake_api):
     application = make_client(fake_api).app
     with secure_client(application) as owner:

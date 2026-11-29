@@ -1049,7 +1049,7 @@ class HelperAPI:
                     group["selected_node_id"],
                     latency_nodes.get(node_id, {}),
                     quarantine.get(node_id),
-                    node.get("address"),
+                    latency_nodes.get(node_id, {}).get("address") or node.get("address"),
                 )
                 if node.get("custom"):
                     server["custom"] = True
@@ -1071,7 +1071,7 @@ class HelperAPI:
                 "country_display_name": node.get("country_display_name") or node["display_name"],
                 **self._server_catalog(
                     node_id, None, latency_nodes.get(node_id, {}), quarantine.get(node_id),
-                    node.get("address"),
+                    latency_nodes.get(node_id, {}).get("address") or node.get("address"),
                 ),
             }
             if node.get("custom"):
@@ -1096,7 +1096,8 @@ class HelperAPI:
             entries.append({
                 **self.custom_upstreams.dto(entry),
                 **self._server_catalog(
-                    node_id, None, cached.get(node_id, {}), state, entry["parsed"]["address"]
+                    node_id, None, cached.get(node_id, {}), state,
+                    cached.get(node_id, {}).get("address") or entry["parsed"]["address"]
                 ),
             })
         return {"upstreams": entries}

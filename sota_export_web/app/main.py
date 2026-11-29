@@ -101,6 +101,14 @@ def create_app(
         )
         return response
 
+    @app.post("/api/logout")
+    async def logout(request: Request):
+        app.state.sessions.delete(request.cookies.get(SESSION_COOKIE))
+        response = JSONResponse({"status": "logged_out"})
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        response.headers["Clear-Site-Data"] = '"cache", "cookies", "storage"'
+        return response
+
     @app.post("/api/scans", status_code=202)
     async def create_scan(payload: ScanRequest, request: Request):
         job = app.state.jobs.create(request.cookies[SESSION_COOKIE], payload.access_key)

@@ -37,6 +37,10 @@ class SessionStore:
         self._sessions[session_id] = session
         return session_id, session
 
+    def delete(self, session_id: str | None) -> None:
+        if session_id:
+            self._sessions.pop(session_id, None)
+
     def is_valid(self, session_id: str | None) -> bool:
         if not session_id:
             return False

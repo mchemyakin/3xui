@@ -969,7 +969,8 @@ def _matches_expected(expected: Any, actual: Any, *, encoded: bool = False) -> b
             return False
     if isinstance(expected, Mapping):
         return isinstance(actual, Mapping) and all(
-            key in actual and _matches_expected(value, actual[key])
+            (key not in actual and value in (None, [], {}))
+            or (key in actual and _matches_expected(value, actual[key]))
             for key, value in expected.items()
         )
     if isinstance(expected, list):
@@ -985,6 +986,8 @@ def _inbound_matches(desired: Mapping[str, Any], actual: Mapping[str, Any]) -> b
         if key in {"up", "down", "total"}:
             continue
         if key not in actual:
+            if expected in (None, [], {}):
+                continue
             return False
         if key in {"settings", "streamSettings", "sniffing"}:
             expected_value = _parsed_json_object(expected)

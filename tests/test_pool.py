@@ -45,6 +45,11 @@ def test_import_pool_is_unassigned_and_group_update_can_assign(helper_setup, tmp
     assert listed["result"]["unassigned"][0]["address"].startswith("192.0.2.")
     assert listed["result"]["unassigned"][0]["display_name"] == listed["result"]["unassigned"][0]["node_id"]
     assert listed["result"]["unassigned"][0]["country_display_name"]
+    latency_document = helper.latency._load()
+    latency_document["nodes"]["generation-1"] = {pool_node: {"address": "203.0.113.10"}}
+    helper.latency.cache_path.write_text(json.dumps(latency_document), encoding="utf-8")
+    listed_with_ip = helper.handle(request("group.list"))
+    assert listed_with_ip["result"]["unassigned"][0]["address"] == "203.0.113.10"
 
     assigned = helper.handle(request("group.update", {
         "group_id": "group-1",

@@ -480,6 +480,12 @@ def test_settings_system_and_only_sing_box_restart():
     assert "latency-settings-card" not in source
 
 
+def test_logout_button_invalidates_session_and_clears_sensitive_state():
+    assert 'id="logout-view"' in HTML
+    assert 'api("/api/logout", { method: "POST", body: {} })' in JS
+    assert "clearDeviceAccessKeys();\n    state.csrfToken = null;\n    window.location.reload();" in JS
+
+
 def test_accessibility_responsive_and_pending_basics():
     assert '<html lang="ru">' in HTML
     assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in HTML
