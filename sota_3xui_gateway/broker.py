@@ -20,6 +20,7 @@ class BrokerApi(Protocol):
     def attach_client(self, email: str, inbound_id: int) -> None: ...
     def detach_client(self, email: str, inbound_ids: list[int]) -> None: ...
     def update_client(self, inbound_id: int, client: Mapping[str, Any]) -> None: ...
+    def delete_client(self, email: str, inbound_id: int | None = None) -> None: ...
 
 
 def _text(value: Any, maximum: int = 128) -> str:
@@ -468,6 +469,42 @@ class BrokerManager:
             "client_id": state.email,
             "revoked_tokens": revoked,
             "changed": True,
+            "backup_id": backup["backup_id"],
+        }
+
+    def client_delete(self, client_id: Any, confirm: Any) -> dict[str, Any]:
+        if confirm is not True:
+            raise HelperError("invalid_request")
+        state = self._state(_text(client_id, 64))
+        metadata = self._metadata(state.email)
+        if metadata is None:
+            raise HelperError("not_found")
+        occurrences = self._occurrences(state.email)
+        identities = {
+            (client.get("id"), client.get("subId")) for _, _, client in occurrences
+        }
+        if identities - {(state.client_uuid, state.sub_id)}:
+            raise HelperError("xui_error")
+        backup = self.services.backup()
+        self.services.backup_state(backup["backup_id"])
+        for group_id, inbound, _ in occurrences:
+            target = self._inbound(group_id, [inbound])
+            self.services.api.delete_client(state.email, target["id"])
+        if self._occurrences(state.email):
+            raise HelperError("xui_error")
+        states = self.services.additional.load()
+        states.pop((state.group_id, state.email), None)
+        self.services.additional.save(states)
+        document = self.store.servers()
+        document["clients"] = [
+            item for item in document["clients"] if item["client_id"] != state.email
+        ]
+        self.store.save_servers(document)
+        revoked = self._revoke_tokens_for_client(state.email)
+        return {
+            "client_id": state.email,
+            "deleted": True,
+            "revoked_tokens": revoked,
             "backup_id": backup["backup_id"],
         }
 

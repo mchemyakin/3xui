@@ -799,6 +799,7 @@ function exportStatusContent(job) {
       await withPending(importButton, async () => {
         try {
           const result = await api("/api/admin/upstream/import", { method: "POST", body: { job_id: job.id } });
+          state.selectedGenerationId = result.generation_id || result.active_generation_id || state.selectedGenerationId;
           state.exportJob = null;
           state.exportPollingError = null;
           stopExportPolling();
@@ -2371,21 +2372,67 @@ async function loadBackups(region) {
     const payload = await api("/api/admin/backups");
     const backups = Array.isArray(payload.backups) ? payload.backups : [];
     if (!backups.length) {
-      region.replaceChildren(dom("div", { className: "card" }, emptyState("Резервных копий нет", "Создайте копию вручную перед изменением конфигурации.", "archive")));
+      region.replaceChildren(dom("div", { className: "card" }, emptyState("Резервных копий нет", "Создайте или импортируйте копию перед изменением конфигурации.", "archive")));
       return;
     }
-    const { body, table } = dataTable("Резервные копии конфигурации", ["Идентификатор", "Создана", "Состав", "Размер"]);
+    let selectedId = null;
+    const download = makeButton("Скачать выбранную", { icon: "import", variant: "primary", small: true });
+    download.disabled = true;
+    download.addEventListener("click", () => {
+      if (selectedId) window.location.assign(`/api/admin/backups/${encodeURIComponent(selectedId)}/download`);
+    });
+    const { body, table } = dataTable("Резервные копии конфигурации", ["Выбор", "Идентификатор", "Создана", "Состав", "Размер", "Действия"]);
     backups.forEach((backup) => {
+      const checkbox = dom("input", { attrs: { type: "checkbox", "aria-label": `Выбрать backup ${backup.backup_id}` } });
+      checkbox.addEventListener("change", () => {
+        for (const other of body.querySelectorAll('input[type="checkbox"]')) {
+          if (other !== checkbox) other.checked = false;
+        }
+        selectedId = checkbox.checked ? backup.backup_id : null;
+        download.disabled = !selectedId;
+      });
+      const remove = makeButton("Удалить", { icon: "close", variant: "danger", small: true });
+      remove.addEventListener("click", async () => {
+        const confirmed = await showConfirm({
+          title: "Удалить резервную копию?",
+          description: "Файлы этой копии будут удалены с сервера. Другие копии и текущая конфигурация не изменятся.",
+          target: backup.backup_id,
+          confirmLabel: "Удалить backup",
+          danger: true,
+          typedConfirmation: backup.backup_id,
+        });
+        if (!confirmed) return;
+        await withPending(remove, async () => {
+          try {
+            await api(`/api/admin/backups/${encodeURIComponent(backup.backup_id)}`, { method: "DELETE", body: { confirm: true } });
+            showToast("Резервная копия удалена.", "success");
+            await loadBackups(region);
+          } catch (error) {
+            handleMutationError(error);
+          }
+        });
+      });
       body.append(dom("tr", {},
+        tableCell("Выбор", checkbox),
         tableCell("Идентификатор", dom("div", { className: "primary-cell" }, dom("strong", { className: "code", text: backup.backup_id || "—" }))),
         tableCell("Создана", dom("span", { text: formatDate(backup.created_at) })),
         tableCell("Состав", backupContentBadges(backup)),
-        tableCell("Размер", dom("span", { text: formatBytes(backup.size_bytes) }))));
+        tableCell("Размер", dom("span", { text: formatBytes(backup.size_bytes) })),
+        tableCell("Действия", remove)));
     });
-    region.replaceChildren(table);
+    region.replaceChildren(dom("div", { className: "button-group" }, download), table);
   } catch (error) {
     region.replaceChildren(errorState(error, () => loadBackups(region)));
   }
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(String(reader.result).split(",", 2)[1] || ""));
+    reader.addEventListener("error", () => reject(reader.error || new Error("File read failed")));
+    reader.readAsDataURL(file);
+  });
 }
 
 async function renderBackups(version) {
@@ -2409,11 +2456,49 @@ async function renderBackups(version) {
       handleMutationError(error);
     }
   }));
+  const file = dom("input", { attrs: { id: "backup-import-file", type: "file", accept: ".zip,application/zip", required: true } });
+  const importButton = makeButton("Импортировать копию", { icon: "import", variant: "secondary" });
+  importButton.disabled = settings.helper_available !== true;
+  importButton.addEventListener("click", async () => {
+    const archive = file.files?.[0];
+    if (!archive) {
+      showToast("Выберите ZIP резервной копии.", "error");
+      return;
+    }
+    if (archive.size > 96 * 1024 * 1024) {
+      showToast("ZIP превышает 96 MiB.", "error");
+      return;
+    }
+    const confirmed = await showConfirm({
+      title: "Импортировать резервную копию?",
+      description: "ZIP будет проверен и добавлен как новая копия в список. Текущая база и конфигурация не изменятся и не будут применены автоматически.",
+      target: archive.name,
+      confirmLabel: "Импортировать",
+    });
+    if (!confirmed) return;
+    await withPending(importButton, async () => {
+      try {
+        const contentBase64 = await fileToBase64(archive);
+        const result = await api("/api/admin/backups/import", {
+          method: "POST",
+          body: { content_base64: contentBase64, confirm: true },
+        });
+        file.value = "";
+        showToast(`Копия ${result.backup?.backup_id || ""} импортирована в список.`, "success");
+        await loadBackups(region);
+      } catch (error) {
+        handleMutationError(error);
+      }
+    });
+  });
   mainView.replaceChildren(dom("div", { className: "stack" },
     settings.helper_available !== true ? dom("div", { className: "notice danger", attrs: { role: "alert" } }, icon("alert"),
       dom("div", {}, dom("strong", { text: "Helper недоступен" }), dom("p", { text: "Создание backup отключено. Автоматических повторов нет." }))) : null,
     dom("section", { className: "section" },
-      sectionHeading("Список копий", "Дата создания, состав и размер. Скачивание и раскрытие содержимого недоступны.", create), region)));
+      sectionHeading("Импорт ZIP", "Добавляет копию в список без автоматического восстановления или замены текущей конфигурации."),
+      dom("div", { className: "form-row" }, file, importButton)),
+    dom("section", { className: "section" },
+      sectionHeading("Список копий", "Выберите одну копию для скачивания или удалите ненужную.", create), region)));
   await loadBackups(region);
 }
 
@@ -2655,6 +2740,27 @@ async function revokeBrokerClient(client, button) {
   });
 }
 
+async function deleteBrokerClient(client, button) {
+  const confirmed = await showConfirm({
+    title: "Удалить ключ безвозвратно?",
+    description: "Client будет удалён из 3x-ui, broker metadata и subscription state. Связанные tokens отзываются. Останется только резервная копия.",
+    target: client.display_name || client.client_id,
+    confirmLabel: "Удалить ключ",
+    danger: true,
+    typedConfirmation: client.display_name || client.client_id,
+  });
+  if (!confirmed) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/broker/clients/${encodeURIComponent(client.client_id)}`, { method: "DELETE", body: { confirm: true } });
+      showToast("Ключ и его broker state удалены.", "success");
+      await renderRoute();
+    } catch (error) {
+      handleMutationError(error);
+    }
+  });
+}
+
 async function toggleBrokerKeys(client, button, box) {
   if (!box.hidden) {
     box.hidden = true;
@@ -2712,6 +2818,8 @@ function renderBrokerClients(clients, groups) {
     revoke.addEventListener("click", () => revokeBrokerClient(client, revoke));
     const keys = makeButton("Ключи VLESS", { icon: "import", variant: "primary", small: true });
     keys.disabled = !enabled;
+    const remove = makeButton("Удалить ключ", { icon: "close", variant: "danger", small: true });
+    remove.addEventListener("click", () => deleteBrokerClient(client, remove));
     const keysBox = dom("div", { className: "client-keys", attrs: { hidden: true } });
     keys.addEventListener("click", () => toggleBrokerKeys(client, keys, keysBox));
     const traffic = client.traffic || {};
@@ -2725,7 +2833,7 @@ function renderBrokerClients(clients, groups) {
         dom("div", {}, dom("dt", { text: "Traffic" }), dom("dd", { text: `${formatBytes(traffic.total ?? ((Number(traffic.up) || 0) + (Number(traffic.down) || 0)))} / ${formatBytes(client.traffic_limit_bytes)}` })),
         dom("div", {}, dom("dt", { text: "Expiry" }), dom("dd", { text: brokerExpiry(client.expiry_at) })),
         dom("div", {}, dom("dt", { text: "Limit IP" }), dom("dd", { text: client.limit_ip || "Unlimited" }))),
-      dom("div", { className: "button-group" }, edit, attach, keys, revoke),
+      dom("div", { className: "button-group" }, edit, attach, keys, revoke, remove),
       keysBox);
   }));
 }

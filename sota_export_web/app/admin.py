@@ -1,3 +1,4 @@
+import base64
 import io
 import ipaddress
 import json
@@ -9,6 +10,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
 from .devices import provision_device
@@ -192,6 +194,10 @@ class LatencyRefreshRequest(RequiredOperationRequest):
 
 class GenerationDeleteRequest(LatencyRefreshRequest):
     expected_active_id: str | None = Field(default=None, max_length=128)
+
+
+class BackupImportRequest(LatencyRefreshRequest):
+    content_base64: str = Field(min_length=4, max_length=140000000)
 
 
 class LatencySettingsRequest(RequiredOperationRequest):
@@ -668,7 +674,7 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         return _fields(value, ("deleted", "changed", "cleared_nodes", "backup_id"))
     if method == "generation.import_pool":
         counts = _fields(value.get("counts"), ("nodes", "countries", "providers"))
-        return _fields(value, ("pool_id", "active_pool_id", "active_generation_id", "staged")) | {
+        return _fields(value, ("pool_id", "active_pool_id", "active_generation_id", "generation_id", "staged")) | {
             "counts": counts,
             "countries": counts.get("countries", 0),
             "groups_created": 0,
@@ -691,6 +697,12 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         return {"backups": [_backup(item) for item in value.get("backups", [])]}
     if method == "backup.create":
         return {"backup": _backup(value.get("backup"))}
+    if method == "backup.export":
+        return _fields(value, ("filename", "content_base64"))
+    if method == "backup.import":
+        return {"backup": _backup(value.get("backup"))}
+    if method == "backup.delete":
+        return _fields(value, ("backup_id", "deleted"))
     if method == "service.restart":
         return _fields(value, ("service",)) | {
             "status": _fields(value.get("status"), ("service", "active", "state"))
@@ -947,6 +959,40 @@ async def backups(request: Request):
 @router.post("/backups")
 async def create_backup(payload: EmptyRequest, request: Request):
     return await _call(request, "backup.create", payload.model_dump(exclude_none=True))
+
+
+@router.get("/backups/{backup_id}/download")
+async def download_backup(backup_id: str, request: Request):
+    result = await _call(request, "backup.export", {"backup_id": backup_id})
+    try:
+        content = base64.b64decode(result["content_base64"], validate=True)
+    except (KeyError, ValueError):
+        raise HelperError("protocol_error") from None
+    filename = result.get("filename") or f"{backup_id}.zip"
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/backups/import")
+async def import_backup(payload: BackupImportRequest, request: Request):
+    return await _call(
+        request,
+        "backup.import",
+        payload.model_dump(),
+        timeout=120.0,
+    )
+
+
+@router.delete("/backups/{backup_id}")
+async def delete_backup(backup_id: str, payload: LatencyRefreshRequest, request: Request):
+    return await _call(
+        request,
+        "backup.delete",
+        {"backup_id": backup_id, **payload.model_dump()},
+    )
 
 
 @router.post("/services/restart")

@@ -627,6 +627,7 @@ def test_pool_export_import_download_and_delete_job():
     assert "require115" not in source
     assert 'body: { job_id: job.id }' in source
     assert "Импортировать в общий пул" in source
+    assert "result.generation_id || result.active_generation_id" in source
     assert "Скачать список ключей (ZIP)" in source
     assert "job.download_url" in source
     assert 'method: "DELETE"' in source
@@ -651,6 +652,24 @@ def test_group_nodes_can_be_unassigned_and_group_renamed():
     assert "Переименовать группу" in source
     assert "node_ids: item.remaining" in source
     assert "method: \"PATCH\"" in source
+
+
+def test_backup_download_import_and_delete_controls():
+    source = JS[JS.index("async function loadBackups"):JS.index("async function renderSettings")]
+    assert "Скачать выбранную" in source
+    assert "/api/admin/backups/${encodeURIComponent(selectedId)}/download" in source
+    assert "/api/admin/backups/import" in source
+    assert "fileToBase64" in source
+    assert "Удалить резервную копию" in source
+    assert "не будут применены автоматически" in source
+
+
+def test_broker_client_has_permanent_delete_action():
+    source = JS[JS.index("async function deleteBrokerClient"):JS.index("async function toggleBrokerKeys")]
+    assert "Удалить ключ безвозвратно" in source
+    assert 'method: "DELETE", body: { confirm: true }' in source
+    cards = JS[JS.index("function renderBrokerClients"):JS.index("async function renderServers")]
+    assert "deleteBrokerClient(client, remove)" in cards
 
 
 def test_device_start_stop_login_actions_do_not_auto_login_or_connect():

@@ -166,6 +166,8 @@ def sanitize(method: str, value: dict[str, Any]) -> dict[str, Any]:
         return _fields(value, ("client_id", "changed", "backup_id"))
     if method == "broker.client.revoke":
         return _fields(value, ("client_id", "revoked_tokens", "changed", "backup_id"))
+    if method == "broker.client.delete":
+        return _fields(value, ("client_id", "deleted", "revoked_tokens", "backup_id"))
     if method == "broker.token.list":
         return {"tokens": [_token(item) for item in value.get("tokens", [])]}
     if method in {"broker.token.create", "broker.token.rotate"}:
@@ -256,6 +258,15 @@ async def revoke_client(client_id: str, payload: ClientRevoke, request: Request)
     return await _call(
         request,
         "broker.client.revoke",
+        {"client_id": _valid_path(client_id, CLIENT_ID), **payload.model_dump()},
+    )
+
+
+@router.delete(f"{ADMIN_PREFIX}/clients/{{client_id}}")
+async def delete_client(client_id: str, payload: ClientRevoke, request: Request):
+    return await _call(
+        request,
+        "broker.client.delete",
         {"client_id": _valid_path(client_id, CLIENT_ID), **payload.model_dump()},
     )
 

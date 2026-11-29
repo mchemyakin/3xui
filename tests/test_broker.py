@@ -145,6 +145,27 @@ def test_broker_client_lifecycle_quota_attach_detach_and_render(helper_setup):
     assert all(client["subId"] == state.sub_id for client in clients)
 
 
+def test_broker_delete_removes_actual_client_metadata_and_state(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    server_id = create_server(helper)
+    created = create_client(helper, server_id)
+    assert created["ok"] is True
+
+    deleted = helper.handle(request("broker.client.delete", {
+        "client_id": "client-1", "confirm": True,
+    }))
+
+    assert deleted["ok"] is True
+    assert deleted["result"]["deleted"] is True
+    assert helper.handle(request("broker.client.list"))["result"]["clients"] == []
+    assert ("group-1", "client-1") not in helper.additional_state.load()
+    assert not [
+        client for inbound in api.inbounds
+        for client in json.loads(inbound["settings"])["clients"]
+        if client["email"] == "client-1"
+    ]
+
+
 def test_broker_revoke_after_primary_group_was_deleted(helper_setup):
     helper, _, _, api, *_ = helper_setup
     server_id = create_server(helper)

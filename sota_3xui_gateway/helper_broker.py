@@ -64,6 +64,9 @@ class HelperBroker:
     def client_revoke(self, params: dict[str, Any]) -> dict[str, Any]:
         return self.manager.client_revoke(params.get("client_id"), params.get("confirm"))
 
+    def client_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self.manager.client_delete(params.get("client_id"), params.get("confirm"))
+
     def token_list(self, params: dict[str, Any]) -> dict[str, Any]:
         return self.manager.token_list()
 

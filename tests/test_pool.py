@@ -1,4 +1,5 @@
 import json
+import shutil
 
 from sota_3xui_gateway.sources import SotaProvider
 from tests.conftest import make_snapshots, write_sotaexport
@@ -27,6 +28,7 @@ def test_import_pool_is_unassigned_and_group_update_can_assign(helper_setup, tmp
         "pool_id": "pool-main",
         "active_pool_id": "pool-main",
         "active_generation_id": "generation-1",
+        "generation_id": None,
         "counts": {"nodes": 20, "countries": 20, "providers": ["sotaexport-cache"]},
         "groups_created": 0,
         "inbounds_created": 0,
@@ -91,6 +93,34 @@ def test_pool_clear_requires_unassigned_nodes_and_removes_credentials(helper_set
     assert helper.handle(request("custom.list"))["ok"] is True
     stored = helper.group_layouts._document()["generations"]["generation-1"]["quarantine"]
     assert not set(stored).intersection(pool_nodes)
+
+
+def test_first_pool_import_creates_empty_active_shell_and_allows_group_create(helper_setup, tmp_path):
+    helper, _, _, api, *_ = helper_setup
+    api.inbounds = []
+    helper.generations.pointer_path.unlink()
+    shutil.rmtree(helper.generations.generations_root / "generation-1")
+    shutil.rmtree(helper.generations.generations_root / "generation-2")
+    export = tmp_path / "pool-export"
+    write_sotaexport(export, make_snapshots(revision="pool-r1"))
+
+    imported = helper.handle(request("generation.import_pool", {
+        "connection_list": json.loads((export / "connection-list.json").read_text()),
+        "sing_box_outbounds": json.loads((export / "sing-box-outbounds.json").read_text()),
+        "pool_id": "pool-first",
+    }))
+
+    assert imported["ok"] is True, imported
+    generation_id = imported["result"]["generation_id"]
+    assert generation_id is not None
+    assert imported["result"]["active_generation_id"] == generation_id
+    listed = helper.handle(request("group.list"))
+    assert listed["result"]["groups"] == []
+    assert len(listed["result"]["unassigned"]) == 20
+    created = helper.handle(request("group.create", {"display_name": "First group"}))
+    assert created["ok"] is True
+    assert len(api.inbounds) == 1
+    assert created["result"]["group"]["node_ids"] == []
 
 
 def test_import_pool_rejects_require_115_and_duplicate_tags(helper_setup, tmp_path):

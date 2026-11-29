@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import urllib.parse
+import zipfile
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -111,6 +114,8 @@ _MUTATING_METHODS = frozenset({
     "client.set_enabled",
     "client.delete",
     "backup.create",
+    "backup.import",
+    "backup.delete",
     "service.restart",
     "latency.refresh",
     "latency.settings_set",
@@ -140,6 +145,7 @@ _MUTATING_METHODS = frozenset({
     "broker.client.detach",
     "broker.client.update",
     "broker.client.revoke",
+    "broker.client.delete",
     "broker.token.create",
     "broker.token.rotate",
     "broker.token.revoke",
@@ -365,6 +371,82 @@ class BackupManager:
         except OSError:
             raise HelperError("internal_error") from None
         return result
+
+    def _directory(self, backup_id: Any) -> Path:
+        if not isinstance(backup_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", backup_id):
+            raise HelperError("invalid_request")
+        directory = self.root / backup_id
+        if directory.parent != self.root or not directory.is_dir() or directory.is_symlink():
+            raise HelperError("not_found")
+        return directory
+
+    def export(self, backup_id: Any) -> dict[str, str]:
+        directory = self._directory(backup_id)
+        names = ("x-ui.db", "config.json", "sing-box-gateway.json", "custom-xray-config.json")
+        output = io.BytesIO()
+        try:
+            with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.json", _json_bytes({"schema_version": 1, "backup_id": backup_id}))
+                for name in names:
+                    path = directory / name
+                    if path.is_symlink() or (path.exists() and not path.is_file()):
+                        raise HelperError("internal_error")
+                    if path.is_file():
+                        if path.stat().st_size > 64 * 1024 * 1024:
+                            raise HelperError("request_too_large")
+                        archive.write(path, name)
+        except OSError:
+            raise HelperError("internal_error") from None
+        content = output.getvalue()
+        if len(content) > 96 * 1024 * 1024:
+            raise HelperError("request_too_large")
+        return {
+            "filename": f"{backup_id}.zip",
+            "content_base64": base64.b64encode(content).decode("ascii"),
+        }
+
+    def import_archive(self, content: Any) -> dict[str, Any]:
+        if not isinstance(content, bytes) or not content or len(content) > 96 * 1024 * 1024:
+            raise HelperError("request_too_large")
+        allowed = {"manifest.json", "x-ui.db", "config.json", "sing-box-gateway.json", "custom-xray-config.json"}
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                infos = archive.infolist()
+                names = [info.filename for info in infos]
+                if len(names) != len(set(names)) or not names or set(names) - allowed:
+                    raise HelperError("validation_failed")
+                total = 0
+                for info in infos:
+                    if info.is_dir() or info.flag_bits & 1 or info.file_size > 64 * 1024 * 1024:
+                        raise HelperError("validation_failed")
+                    total += info.file_size
+                    if total > 96 * 1024 * 1024:
+                        raise HelperError("request_too_large")
+                if not set(names) & (allowed - {"manifest.json"}):
+                    raise HelperError("validation_failed")
+                directory = Path(tempfile.mkdtemp(prefix="import-", dir=self.root))
+                os.chmod(directory, 0o700)
+                try:
+                    for info in infos:
+                        if info.filename == "manifest.json":
+                            continue
+                        data = archive.read(info)
+                        if len(data) != info.file_size:
+                            raise HelperError("validation_failed")
+                        _atomic_write(directory / info.filename, data)
+                    return self._metadata(directory)
+                except Exception:
+                    shutil.rmtree(directory, ignore_errors=True)
+                    raise
+        except HelperError:
+            raise
+        except (OSError, zipfile.BadZipFile, RuntimeError):
+            raise HelperError("validation_failed") from None
+
+    def delete(self, backup_id: Any) -> dict[str, Any]:
+        directory = self._directory(backup_id)
+        shutil.rmtree(directory)
+        return {"backup_id": backup_id, "deleted": True}
 
     def aggregate(self) -> dict[str, Any]:
         backups = self.list()
@@ -651,6 +733,9 @@ class HelperAPI:
                 "subscription.reveal": self.subscription_reveal,
                 "backup.list": self.backup_list,
                 "backup.create": self.backup_create,
+                "backup.export": self.backup_export,
+                "backup.import": self.backup_import,
+                "backup.delete": self.backup_delete,
                 "service.restart": self.service_restart,
                 "latency.status": self.latency_status,
                 "latency.refresh": self.latency_refresh,
@@ -676,6 +761,7 @@ class HelperAPI:
                 "broker.client.detach": self.broker.client_detach,
                 "broker.client.update": self.broker.client_update,
                 "broker.client.revoke": self.broker.client_revoke,
+                "broker.client.delete": self.broker.client_delete,
                 "broker.token.list": self.broker.token_list,
                 "broker.token.create": self.broker.token_create,
                 "broker.token.rotate": self.broker.token_rotate,
@@ -1118,6 +1204,7 @@ class HelperAPI:
         temporary_root = self.state_root / "tmp"
         _private_dir(temporary_root)
         active_before = self.generations.active_id()
+        initial_generation_id = None
         try:
             with tempfile.TemporaryDirectory(dir=temporary_root, prefix="pool-import-") as temporary:
                 export_dir = Path(temporary)
@@ -1132,16 +1219,37 @@ class HelperAPI:
                 )
                 provider = SotaExportProvider(export_dir)
                 document = self.pool.import_provider(params.get("pool_id"), provider)
+                initial_generation_id = None
+                if active_before is None:
+                    snapshots = validate_generation(
+                        tuple(provider.load(group.group_id) for group in GROUPS)
+                    )
+                    initial_generation_id = deterministic_generation_id(snapshots)
+                    if (self.generations.generations_root / initial_generation_id).exists():
+                        raise HelperError("conflict")
+                    stage_generation(self.generations, initial_generation_id, snapshots)
+                    try:
+                        self.latency.targets.write_provider(initial_generation_id, provider, snapshots)
+                        self.group_layouts.save(initial_generation_id, snapshots, [])
+                        self.generations.activate(initial_generation_id)
+                    except Exception:
+                        shutil.rmtree(
+                            self.generations.generations_root / initial_generation_id,
+                            ignore_errors=True,
+                        )
+                        self.group_layouts.delete(initial_generation_id)
+                        raise
         except HelperError:
             raise
         except (OSError, ValueError, TypeError, SourceError, StateError):
             raise HelperError("validation_failed") from None
-        if self.generations.active_id() != active_before:
+        if self.generations.active_id() != (initial_generation_id or active_before):
             raise HelperError("internal_error")
         return {
             "pool_id": document["pool_id"],
             "active_pool_id": self.pool.active_id(),
-            "active_generation_id": active_before,
+            "active_generation_id": self.generations.active_id(),
+            "generation_id": initial_generation_id,
             "counts": document["counts"],
             "groups_created": 0,
             "inbounds_created": 0,
@@ -3112,6 +3220,26 @@ class HelperAPI:
     def backup_create(self, params: dict[str, Any]) -> dict[str, Any]:
         _params(params)
         return {"backup": self.backups.create()}
+
+    def backup_export(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(params, required=("backup_id",))
+        return self.backups.export(params["backup_id"])
+
+    def backup_import(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(params, required=("content_base64", "confirm"))
+        if params["confirm"] is not True or not isinstance(params["content_base64"], str):
+            raise HelperError("invalid_request")
+        try:
+            content = base64.b64decode(params["content_base64"], validate=True)
+        except (ValueError, TypeError):
+            raise HelperError("invalid_request") from None
+        return {"backup": self.backups.import_archive(content)}
+
+    def backup_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(params, required=("backup_id", "confirm"))
+        if params["confirm"] is not True:
+            raise HelperError("invalid_request")
+        return self.backups.delete(params["backup_id"])
 
     def service_restart(self, params: dict[str, Any]) -> dict[str, Any]:
         params = _params(params, required=("service", "confirm"))

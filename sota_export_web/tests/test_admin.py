@@ -317,6 +317,9 @@ def default_results():
                 "has_custom_xray_config": False,
             }
         },
+        "backup.export": {"filename": "backup-1.zip", "content_base64": "ZmFrZXppcA=="},
+        "backup.import": {"backup": {"backup_id": "import-1", "has_custom_xray_config": False}},
+        "backup.delete": {"backup_id": "backup-1", "deleted": True},
         "service.restart": {
             "service": "sota-sing-box",
             "status": {"service": "sota-sing-box", "active": True, "state": "active"},
@@ -836,6 +839,29 @@ def test_backup_custom_flag_and_only_sing_box_restart():
         )
         assert poland.status_code == 422
         assert helper.calls[-1][0] == "service.restart"
+
+
+def test_backup_download_import_and_delete_routes():
+    helper = FakeHelper()
+    with secure_client(make_application(helper)) as client:
+        downloaded = client.get("/api/admin/backups/backup-1/download")
+        assert downloaded.status_code == 200
+        assert downloaded.content == b"fakezip"
+        assert downloaded.headers["content-type"] == "application/zip"
+        imported = client.post(
+            "/api/admin/backups/import",
+            json={"content_base64": "ZmFrZXppcA==", "confirm": True, "operation_id": "backup-import-1"},
+        )
+        assert imported.status_code == 200
+        assert imported.json()["backup"]["backup_id"] == "import-1"
+        assert helper.calls[-1][0] == "backup.import"
+        deleted = client.request(
+            "DELETE", "/api/admin/backups/backup-1",
+            json={"confirm": True, "operation_id": "backup-delete-1"},
+        )
+        assert deleted.status_code == 200
+        assert deleted.json() == {"backup_id": "backup-1", "deleted": True}
+        assert helper.calls[-1][0] == "backup.delete"
 
 
 def test_dashboard_poland_disabled_and_helper_unavailable_degraded():

@@ -22,6 +22,9 @@
 - Broker web больше не требует panels/server records: ключ создаётся прямо из group. Legacy server state не отображается; server_id optional для совместимости. Rename group остаётся доступен явной кнопкой.
 - Import 422 исправлен: удалён legacy require_115 из pool UI; подпись соответствует Unassigned pool, без staged generation/autogroups.
 - Production cleanup выявил stale pool node IDs в quarantine: group.list/upstream.catalog/custom.list возвращали internal_error после pool delete. Добавлены pruning при чтении и persisted cleanup каждой generation при pool.clear; regression проверяет read methods и stored state. Production `v1.0.18`: group.list/upstream.catalog/custom.list/broker.client.list снова ok; active generation имеет 0 groups, пользовательские данные агентом дальше не удалялись.
+- Первый pool import после удаления всех generations создаёт пустую active generation shell: nodes видны в Unassigned, group.create работает, автогруппы/inbounds не создаются.
+- BackupManager получил selected ZIP export, validated import в новую import-* копию и delete. Import никогда не заменяет live DB/config автоматически; web поддерживает checkbox download, ZIP upload и delete с typed confirmation.
+- Добавлен broker.client.delete: official delete каждого remaining occurrence, metadata/additional/token cleanup, backup/read-back, resume при отсутствующих inbounds. UI имеет отдельное «Удалить ключ» помимо revoke.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -57,15 +60,15 @@
 
 ## Проверки
 
-- Helper: **309 passed, 2 skipped** локально.
-- Web: **160 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
+- Helper: **312 passed, 2 skipped** локально.
+- Web: **163 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.18`.
-- Commit subject: `Prune pool quarantine state on cleanup` + handoff follow-up.
-- Source asset: `3xui-1.0.18-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.19`.
+- Commit subject: `Add backup transfer and permanent key deletion` + handoff follow-up.
+- Source asset: `3xui-1.0.19-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

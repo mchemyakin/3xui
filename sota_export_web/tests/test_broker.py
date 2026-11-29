@@ -84,6 +84,13 @@ class FakeHelper:
                 "changed": True,
                 "backup_id": "backup-5",
             }
+        if method == "broker.client.delete":
+            return {
+                "client_id": params["client_id"],
+                "deleted": True,
+                "revoked_tokens": 1,
+                "backup_id": "backup-5",
+            }
         if method == "broker.token.list":
             return {"tokens": copy.deepcopy(self.tokens)}
         if method in {"broker.token.create", "broker.token.rotate"}:
@@ -179,6 +186,13 @@ def test_broker_admin_crud_operation_ids_and_sanitized_dto():
         )
         assert revoked.status_code == 200
         assert revoked.json()["revoked_tokens"] == 1
+        deleted = client.request(
+            "DELETE", "/api/admin/broker/clients/client-1",
+            json={"confirm": True, "operation_id": "client-delete"},
+        )
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+        assert helper.calls[-1][0] == "broker.client.delete"
         token_revoked = client.post(
             "/api/admin/broker/tokens/token-1/revoke",
             json={"operation_id": "token-revoke"},

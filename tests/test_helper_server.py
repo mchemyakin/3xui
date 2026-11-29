@@ -1,6 +1,9 @@
+import base64
+import io
 import json
 import sqlite3
 import struct
+import zipfile
 from pathlib import Path
 
 from sota_3xui_gateway.helper_api import BackupManager
@@ -156,6 +159,39 @@ def test_deploy_socket_and_service_are_hardened_without_timers():
     assert "StartLimitIntervalSec=0" in sing_box_unit
     assert "Restart=no" in sing_box_unit
     assert not list((ROOT / "deploy").glob("*.timer"))
+
+
+def test_backup_export_import_delete_roundtrip_and_archive_guards(tmp_path):
+    root = tmp_path / "backups"
+    manager = BackupManager(root)
+    source = root / "apply-test"
+    source.mkdir(parents=True)
+    (source / "config.json").write_text('{"fake":"config"}', encoding="utf-8")
+    (source / "sing-box-gateway.json").write_text('{"fake":"sing"}', encoding="utf-8")
+
+    exported = manager.export("apply-test")
+    content = base64.b64decode(exported["content_base64"], validate=True)
+    imported = manager.import_archive(content)
+
+    assert imported["backup_id"].startswith("import-")
+    assert imported["has_xray_config"] is True
+    assert imported["has_sing_box_config"] is True
+    restored = root / imported["backup_id"]
+    assert (restored / "config.json").read_text() == '{"fake":"config"}'
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        assert archive.read("sing-box-gateway.json") == b'{"fake":"sing"}'
+    assert manager.delete(imported["backup_id"])["deleted"] is True
+    assert not restored.exists()
+
+    unsafe = io.BytesIO()
+    with zipfile.ZipFile(unsafe, "w") as archive:
+        archive.writestr("../escape", "bad")
+    try:
+        manager.import_archive(unsafe.getvalue())
+    except Exception as error:
+        assert getattr(error, "code") == "validation_failed"
+    else:
+        raise AssertionError("unsafe archive accepted")
 
 
 def test_backup_manager_uses_online_sqlite_and_returns_no_paths(tmp_path):
