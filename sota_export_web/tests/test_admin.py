@@ -130,6 +130,9 @@ def default_results():
                 "sota-xray-poland": {
                     "service": "sota-xray-poland", "active": False, "state": "inactive"
                 },
+                "sota-xray-custom": {
+                    "service": "sota-xray-custom", "active": True, "state": "active"
+                },
             },
             "poland_override": {"enabled": False},
             "backups": {"count": 1, "size_bytes": 100, "latest_backup_id": "backup-1"},
@@ -820,6 +823,7 @@ def test_dashboard_poland_disabled_and_helper_unavailable_degraded():
         dashboard = client.get("/api/admin/dashboard").json()
         assert dashboard["status"]["poland_override"] == {"enabled": False}
         assert dashboard["status"]["services"]["sota-xray-poland"]["state"] == "inactive"
+        assert dashboard["status"]["services"]["sota-xray-custom"]["state"] == "active"
 
     helper = FakeHelper()
     helper.errors["system.status"] = HelperUnavailable()

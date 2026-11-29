@@ -1,8 +1,10 @@
 import copy
 import json
+import subprocess
 
 import pytest
 
+from sota_3xui_gateway.helper_api import CUSTOM_XRAY_SERVICE, RootDeploymentAdapter
 from sota_3xui_gateway.helper_custom import custom_vless_to_xray, parse_custom_vless
 from sota_3xui_gateway.helper_groups import node_index
 from sota_3xui_gateway.helper_sanitize import HelperError
@@ -113,6 +115,21 @@ def import_three(helper):
         assert response["ok"] is True
         nodes[transport] = response["result"]["node"]["node_id"]
     return nodes
+
+
+def test_custom_sidecar_status_is_allowed_during_deployment(tmp_path):
+    deployment = RootDeploymentAdapter(
+        sing_box_config_path=tmp_path / "sing-box.json",
+        custom_xray_config_path=tmp_path / "custom.json",
+        temporary_root=tmp_path,
+    )
+    deployment._run = lambda arguments: subprocess.CompletedProcess(
+        arguments, 0, stdout="active\n", stderr=""
+    )
+
+    assert deployment.status(CUSTOM_XRAY_SERVICE) == {
+        "service": CUSTOM_XRAY_SERVICE, "active": True, "state": "active",
+    }
 
 
 def test_mixed_group_custom_selection_switch_and_return_to_sing_box(helper_setup):

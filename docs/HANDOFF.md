@@ -15,6 +15,8 @@
 - Broker revoke теперь работает после удаления primary/all groups: identity check всех remaining occurrences, disable через actual inbound IDs, metadata+tokens при zero occurrences. Disabled clients не показывают активные Keys/Revoke. Production revoke orphaned `client-2` выполнен успешно.
 - После path fix group-14 GUI достиг authenticated/Disconnected, но local login-state не сохранился. Добавлен pre-login GUI reconciliation: при видимом Best server state фиксируется без повторной отправки access key или provider request. Production `v1.0.13`: `authenticated=true`, `running=true`, `connected=false`, `proxy=absent`; `client-2` disabled, `client-3` enabled на group-14.
 - Для client-3/group-14 TCP cache был success, но HTTPS через исходный selected node завершился SSL error; после повторной handshake ошибки real probes остановлены. Выполнен только offline-cached selection на лучший DE node с backup/static deploy; интернет после переключения агентом не проверялся.
+- По явному разрешению владельца последовательно проверены 3 DE Sota nodes через group-14 SOCKS + один HTTPS each. Все завершились SSL handshake error; дальше Sota probes остановлены. Это не доказывает блокировку аккаунта. Последний selected — третий cached DE candidate.
+- Custom assignment падал потому что `CUSTOM_XRAY_SERVICE` был в RESTARTABLE, но отсутствовал в STATUS_SERVICES: verify вызывал invalid_request, rollback удалял config и перезапускал sidecar без него. Добавлены status allowlist + web sanitizer + regression test.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -50,15 +52,15 @@
 
 ## Проверки
 
-- Helper: **304 passed, 2 skipped** локально.
+- Helper: **305 passed, 2 skipped** локально.
 - Web: **157 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.13`.
-- Commit subject: `Reconcile authenticated Sota Docker GUI` + handoff follow-up.
-- Source asset: `3xui-1.0.13-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.14`.
+- Commit subject: `Allow custom sidecar deployment verification` + handoff follow-up.
+- Source asset: `3xui-1.0.14-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

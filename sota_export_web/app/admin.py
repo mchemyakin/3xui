@@ -586,7 +586,7 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
             "counts": _counts(value.get("counts")),
             "services": {
                 service: _fields(services.get(service), ("service", "active", "state"))
-                for service in ("x-ui", "sota-sing-box", "sota-xray-poland")
+                for service in ("x-ui", "sota-sing-box", "sota-xray-poland", "sota-xray-custom")
             },
             "poland_override": _poland_override(value.get("poland_override")),
             "backups": _fields(
