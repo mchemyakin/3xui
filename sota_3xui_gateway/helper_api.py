@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
@@ -50,7 +51,7 @@ from .helper_groups import (
 )
 from .helper_latency import LatencyManager
 from .helper_pool import PoolStore
-from .helper_sanitize import HelperError, sanitized_error
+from .helper_sanitize import HelperError, sanitized_endpoint_host, sanitized_error
 from .local_override import LocalXrayOverride
 from .sources import SotaExportProvider, SourceError, validate_generation
 from .state import (
@@ -120,6 +121,7 @@ _MUTATING_METHODS = frozenset({
     "latency.refresh",
     "latency.settings_set",
     "inbound.rename_display",
+    "inbound.set_sni",
     "group.create",
     "group.update",
     "group.delete",
@@ -742,6 +744,7 @@ class HelperAPI:
                 "latency.settings_get": self.latency_settings_get,
                 "latency.settings_set": self.latency_settings_set,
                 "inbound.rename_display": self.inbound_rename_display,
+                "inbound.set_sni": self.inbound_set_sni,
                 "inbound.sync_dynamic_routes": self.inbound_sync_dynamic_routes,
                 "device.list": self.device_list,
                 "device.provision": self.device_provision,
@@ -2980,6 +2983,92 @@ class HelperAPI:
         ]
         return {
             "synced": synced,
+            "changed": True,
+            "backup_id": backup["backup_id"],
+        }
+
+    def inbound_set_sni(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(
+            params,
+            required=("group_id", "sni", "expected_active_id"),
+        )
+        group_id = _string(params["group_id"], maximum=32)
+        expected = self._assert_active(params["expected_active_id"])
+        value = params["sni"]
+        if not isinstance(value, str) or value != value.strip():
+            raise HelperError("invalid_request")
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            pass
+        else:
+            raise HelperError("invalid_request")
+        try:
+            sni = value.encode("idna").decode("ascii").lower()
+        except UnicodeError:
+            raise HelperError("invalid_request") from None
+        if sanitized_endpoint_host(sni) != sni:
+            raise HelperError("invalid_request")
+        snapshots = self._snapshots(expected)
+        layout = self.group_layouts.get(expected, snapshots)
+        group = next((item for item in layout if item["group_id"] == group_id), None)
+        if group is None:
+            raise HelperError("not_found")
+        inbounds = self._api().list_inbounds()
+        matches = [
+            inbound for inbound in inbounds
+            if managed_group_for_remark(inbound.get("remark")) == group_id
+        ]
+        if len(matches) != 1:
+            raise HelperError("xui_error")
+        actual = matches[0]
+        inbound_id = actual.get("id")
+        if isinstance(inbound_id, bool) or not isinstance(inbound_id, int):
+            raise HelperError("xui_error")
+        stream = actual.get("streamSettings")
+        if isinstance(stream, str):
+            try:
+                stream = json.loads(stream)
+            except json.JSONDecodeError:
+                raise HelperError("xui_error") from None
+        if not isinstance(stream, dict):
+            raise HelperError("xui_error")
+        reality = stream.get("realitySettings")
+        if not isinstance(reality, dict):
+            raise HelperError("xui_error")
+        candidate = copy.deepcopy(actual)
+        candidate_stream = candidate["streamSettings"] = copy.deepcopy(stream)
+        candidate_reality = candidate_stream["realitySettings"] = copy.deepcopy(reality)
+        candidate_reality["serverNames"] = [sni]
+        candidate_reality["dest"] = f"{sni}:443"
+        candidate_reality["target"] = f"{sni}:443"
+        backup = self.backups.create()
+        self._backup_legacy_client_state(backup["backup_id"])
+        try:
+            self._api().update_inbound(inbound_id, candidate)
+            updated_inbounds = self._api().list_inbounds()
+            updated = next(
+                (item for item in updated_inbounds if item.get("id") == inbound_id),
+                None,
+            )
+            if updated is None or not _inbound_matches(candidate, updated):
+                raise HelperError("xui_error")
+            if self._settings(updated)["clients"] != self._settings(actual)["clients"]:
+                raise HelperError("xui_error")
+            updated_layout = copy.deepcopy(layout)
+            updated_group = next(item for item in updated_layout if item["group_id"] == group_id)
+            updated_group["sni"] = sni
+            self.group_layouts.save(expected, snapshots, updated_layout)
+        except Exception:
+            try:
+                self._api().update_inbound(inbound_id, copy.deepcopy(actual))
+            except Exception:
+                pass
+            raise HelperError("xui_error") from None
+        return {
+            "group": group_dto(next(
+                item for item in updated_layout if item["group_id"] == group_id
+            )),
             "changed": True,
             "backup_id": backup["backup_id"],
         }

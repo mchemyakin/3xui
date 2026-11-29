@@ -685,6 +685,17 @@ def test_broker_client_has_permanent_delete_action():
     assert "deleteBrokerClient(client, remove)" in cards
 
 
+def test_group_sni_editor_uses_official_update_and_warns_about_old_keys():
+    source = JS[JS.index("async function saveGroupSni"):JS.index("function openEditGroupDialog")]
+    assert "/sni`" in source
+    assert 'method: "PATCH"' in source
+    assert "serverNames/dest/target" in source
+    assert "Старые ключи придётся обновить" in source
+    panel = JS[JS.index("const renderGroupPanel"):JS.index("if (groups.length) container.append(renderGroupTabs")]
+    assert "SNI для новых ключей" in panel
+    assert "saveGroupSni(group, sniInput, sniSave)" in panel
+
+
 def test_device_start_stop_login_actions_do_not_auto_login_or_connect():
     panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
     assert 'start.addEventListener("click", () => run("start", start, {}, { success: "Container запущен без auto login/connect." }));' in panel

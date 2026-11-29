@@ -34,6 +34,7 @@
 - 3x-ui нормализует новый inbound, удаляя пустой `settings.fallbacks`; read-back comparison теперь считает missing optional `null/[]/{}` эквивалентными и на верхнем уровне, и во вложенных документах. Regression воспроизводит ошибку group.create.
 - Catalog address снова использует IP из latency cache с hostname fallback. Добавлен `/api/logout`: invalidates server session, clears cookie + Clear-Site-Data; topbar «Выйти» очищает access keys/CSRF. Caddy Basic Auth браузер может кэшировать отдельно от app session.
 - Production `v1.0.22`: group.create + stopped device provision + delete успешны; Unassigned read-back содержит IP addresses; logout button установлен, services active.
+- Добавлен per-group `inbound.set_sni`: hostname validation, serverNames/dest/target через official update с backup/read-back, clients/keypairs сохраняются. Group DTO/UI содержат SNI, broker render использует его; после изменения нужно обновить внешние ключи.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -69,15 +70,15 @@
 
 ## Проверки
 
-- Helper: **315 passed, 2 skipped** локально.
-- Web: **166 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
+- Helper: **316 passed, 2 skipped** локально.
+- Web: **167 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.22`.
-- Commit subject: `Accept normalized empty inbound fields` + handoff follow-up.
-- Source asset: `3xui-1.0.22-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.23`.
+- Commit subject: `Allow per-group SNI selection` + handoff follow-up.
+- Source asset: `3xui-1.0.23-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

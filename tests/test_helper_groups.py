@@ -157,6 +157,38 @@ def test_group_create_skips_existing_public_port_and_rolls_back_failed_xray(help
     assert len(backups.created) == 2
 
 
+def test_group_sni_update_preserves_clients_and_changes_rendered_keys(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    helper.handle(request("broker.server.create", {"display_name": "External"}))
+    created = helper.handle(request("broker.client.create", {
+        "group_id": "group-1", "group_ids": ["group-1"], "display_name": "SNI client",
+    }))
+    assert created["ok"] is True
+    before = next(item for item in api.inbounds if item["remark"] == "group-1")
+    other = next(item for item in api.inbounds if item["remark"] == "group-2")
+
+    updated = helper.handle(request("inbound.set_sni", {
+        "group_id": "group-1", "sni": "example.com", "expected_active_id": "generation-1",
+    }))
+
+    assert updated["ok"] is True, updated
+    assert updated["result"]["group"]["sni"] == "example.com"
+    current = next(item for item in api.inbounds if item["remark"] == "group-1")
+    stream = current["streamSettings"] if isinstance(current["streamSettings"], dict) else json.loads(current["streamSettings"])
+    reality = stream["realitySettings"]
+    assert reality["serverNames"] == ["example.com"]
+    assert reality["dest"] == reality["target"] == "example.com:443"
+    assert json.loads(current["settings"])["clients"] == json.loads(before["settings"])["clients"]
+    assert next(item for item in api.inbounds if item["remark"] == "group-2") == other
+    rendered = helper.handle(request("broker.render", {"client_id": "client-1", "format": "raw"}))
+    assert "sni=example.com" in rendered["result"]["content"]
+    assert "private_key" not in json.dumps(updated)
+    rejected = helper.handle(request("inbound.set_sni", {
+        "group_id": "group-1", "sni": "192.0.2.1", "expected_active_id": "generation-1",
+    }))
+    assert rejected["error"]["code"] == "invalid_request"
+
+
 def test_static_group_delete_returns_nodes_and_preserves_other_inbounds(helper_setup):
     helper, deployment, backups, api, *_ = helper_setup
     layout = helper._layout("generation-1")

@@ -124,6 +124,18 @@ class GroupUpdateRequest(RequiredOperationRequest):
         return value
 
 
+class GroupSniRequest(ActiveGenerationRequest):
+    sni: str = Field(min_length=3, max_length=253)
+
+    @field_validator("sni")
+    @classmethod
+    def valid_sni(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", value):
+            raise ValueError("Invalid SNI")
+        return value
+
+
 class GroupDeleteRequest(RequiredOperationRequest):
     expected_active_id: str = Field(min_length=1, max_length=128)
     confirm: StrictBool
@@ -473,6 +485,7 @@ def _group(value: Any) -> dict[str, Any]:
             "display_name",
             "port",
             "public_port",
+            "sni",
             "node_ids",
             "selected_node_id",
             "auto_select",
@@ -653,6 +666,8 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
             "pool": _pool(value.get("pool")),
         } | _layout_catalog(value)
     if method == "group.create":
+        return _fields(value, ("changed", "backup_id")) | {"group": _group(value.get("group"))}
+    if method == "inbound.set_sni":
         return _fields(value, ("changed", "backup_id")) | {"group": _group(value.get("group"))}
     if method == "group.update":
         return _fields(value, ("unassigned_node_ids", "changed", "backup_id")) | {
@@ -866,6 +881,15 @@ async def update_group(group_id: str, payload: GroupUpdateRequest, request: Requ
         request,
         "group.update",
         {"group_id": _valid_group_id(group_id), **payload.model_dump(exclude_none=True)},
+    )
+
+
+@router.patch("/groups/{group_id}/sni")
+async def set_group_sni(group_id: str, payload: GroupSniRequest, request: Request):
+    return await _call(
+        request,
+        "inbound.set_sni",
+        {"group_id": _valid_group_id(group_id), **payload.model_dump()},
     )
 
 

@@ -83,7 +83,10 @@ class FakeApi(FakeXuiApi):
             index for index, item in enumerate(self.inbounds)
             if item["id"] == inbound_id
         )
-        self.inbounds[index] = copy.deepcopy(inbound)
+        updated = copy.deepcopy(inbound)
+        updated["id"] = inbound_id
+        updated["tag"] = self.inbounds[index].get("tag")
+        self.inbounds[index] = updated
 
     def update_client(self, inbound_id, client):
         self.client_update_calls.append((inbound_id, copy.deepcopy(client)))

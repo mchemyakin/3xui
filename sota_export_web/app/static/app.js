@@ -1349,6 +1349,34 @@ async function updateGroup(group, changes, pendingControl, confirmation) {
   });
 }
 
+async function saveGroupSni(group, input, button) {
+  const expectedActiveId = state.groupsData?.active_generation_id;
+  const sni = input.value.trim().toLowerCase();
+  if (!expectedActiveId || !sni) {
+    showToast("Введите SNI hostname.", "error");
+    return;
+  }
+  const confirmed = await showConfirm({
+    title: "Изменить SNI группы?",
+    description: `Новый SNI: ${sni}. serverNames/dest/target будут обновлены через 3x-ui API. Старые ключи придётся обновить на внешних панелях.`,
+    target: group.group_id,
+    confirmLabel: "Сохранить SNI",
+  });
+  if (!confirmed) return;
+  await withPending(button, async () => {
+    try {
+      await api(`/api/admin/groups/${encodeURIComponent(group.group_id)}/sni`, {
+        method: "PATCH",
+        body: { sni, expected_active_id: expectedActiveId },
+      });
+      showToast(`SNI ${sni} сохранён. Обновите ключи на внешних панелях.`, "success");
+      await renderRoute();
+    } catch (error) {
+      handleMutationError(error);
+    }
+  });
+}
+
 function openEditGroupDialog(group, editButton) {
   const { dialog, form, body, footer } = createDialog("Изменить группу", "Изменится только display name; узлы и Auto-состояние сохранятся.");
   const name = dom("input", {
@@ -1811,6 +1839,12 @@ function renderActiveGroups(payload, generation) {
     edit.addEventListener("click", () => openEditGroupDialog(group, edit));
     const remove = makeButton("Удалить группу", { icon: "close", variant: "danger", small: true });
     remove.addEventListener("click", () => deleteGroup(group, remove));
+    const sniInput = dom("input", {
+      attrs: { id: `group-sni-${group.group_id}`, type: "text", required: true, maxlength: 253, autocomplete: "off", spellcheck: "false" },
+      props: { value: group.sni || "www.google.com" },
+    });
+    const sniSave = makeButton("Сохранить SNI", { icon: "check", variant: "secondary", small: true });
+    sniSave.addEventListener("click", () => saveGroupSni(group, sniInput, sniSave));
     return dom("article", { className: "card group-card" },
       dom("div", { className: "card-heading" },
         dom("div", {}, dom("h2", { text: group.display_name || group.group_id }), dom("p", { className: "code", text: group.group_id })),
@@ -1819,6 +1853,9 @@ function renderActiveGroups(payload, generation) {
         dom("div", {}, dom("dt", { text: "Public port" }), dom("dd", { className: "code", text: group.public_port ?? group.port ?? "—" })),
         dom("div", {}, dom("dt", { text: "Selected / default" }), dom("dd", { text: selectedGroupNode(group, generation.selections || payload.selections) })),
         dom("div", {}, dom("dt", { text: "Nodes" }), dom("dd", { text: formatNumber(groupNodeIds(group).length) }))),
+      dom("div", { className: "form-row group-sni-form" },
+        dom("div", { className: "field" }, dom("label", { text: "SNI для новых ключей", attrs: { for: sniInput.id } }), sniInput,
+          dom("p", { className: "field-hint", text: "Hostname без схемы и порта. Меняет serverNames/dest/target. После изменения обновите ключи на внешних панелях." })), sniSave),
       renderDevicePanel(group, generation, state.devices.find((device) => device.device_id === group.group_id)),
       dom("div", { className: "group-auto-panel" },
         autoToggle(group),

@@ -237,6 +237,9 @@ def default_results():
             "changed": True,
             "backup_id": "backup-update",
         },
+        "inbound.set_sni": {
+            "group": current["groups"][0], "changed": True, "backup_id": "backup-sni"
+        },
         "group.delete": {
             "group_id": "group-6",
             "unassigned_node_ids": ["node-a"],
@@ -579,6 +582,10 @@ def test_group_create_update_auto_enable_and_sync_routes():
         }
         assert client.patch("/api/admin/groups/group-6", json=update).status_code == 200
         assert helper.calls[-1] == ("group.update", {"group_id": "group-6", **update})
+        sni = {"sni": "example.com", "expected_active_id": "gen-active", "operation_id": "group-sni-1"}
+        assert client.patch("/api/admin/groups/group-6/sni", json=sni).status_code == 200
+        assert helper.calls[-1] == ("inbound.set_sni", {"group_id": "group-6", **sni})
+        assert client.patch("/api/admin/groups/group-6/sni", json={**sni, "sni": "https://example.com"}).status_code == 422
         for path, method in (
             ("/api/admin/groups/auto-enable-all", "group.auto_enable_all"),
             ("/api/admin/upstream/sync-dynamic-routes", "inbound.sync_dynamic_routes"),
