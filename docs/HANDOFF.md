@@ -27,6 +27,8 @@
 - Добавлен broker.client.delete: official delete каждого remaining occurrence, metadata/additional/token cleanup, backup/read-back, resume при отсутствующих inbounds. UI имеет отдельное «Удалить ключ» помимо revoke.
 - Production backup roundtrip подтверждён: export существующей копии, import как import-*, удаление только импортированной; исходная копия сохранена. Custom group E2E в этом окружении не запускался до первого pool import (active generation отсутствует).
 - Repo открыт для one-line wget install. Public clean-install workflow дошёл до Caddy image pull и остановился внешней Docker Hub `toomanyrequests` rate limit; XUI/helper/web установка до этого шага прошла, полный clean install не подтверждён. VPN/Sota traffic не выполнялся.
+- `group.create` при отсутствии generations создаёт synthetic `pool-empty` без Sota snapshots; Custom-only create/assignment/sidecar regression проходит. Empty snapshot normalization/layout/render поддержаны без подмены upstream.
+- Pool Unassigned теперь показывает unique node tag вместо одинакового названия страны; `country_display_name` сохраняется отдельно и для старых pools.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -62,15 +64,15 @@
 
 ## Проверки
 
-- Helper: **312 passed, 2 skipped** локально.
-- Web: **163 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
+- Helper: **313 passed, 2 skipped** локально.
+- Web: **164 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.19`.
-- Commit subject: `Add backup transfer and permanent key deletion` + handoff follow-up.
-- Source asset: `3xui-1.0.19-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.20`.
+- Commit subject: `Allow custom groups without Sota generation` + handoff follow-up.
+- Source asset: `3xui-1.0.20-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

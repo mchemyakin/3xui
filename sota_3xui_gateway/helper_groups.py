@@ -253,7 +253,7 @@ class GroupLayoutStore:
         known_layout = {
             group["group_id"]: group for group in layout if isinstance(group, dict)
         }
-        default = {group["group_id"]: group for group in default_layout(ordered)}
+        default = {group["group_id"]: group for group in default_layout(ordered)} if any(snapshot.countries for snapshot in ordered) else {}
         for group_id, default_group in default.items():
             if group_id not in known_layout and generation.get("default_five", True):
                 layout.append(default_group)
@@ -413,16 +413,17 @@ def render_dynamic_gateway(
     ordered = tuple(snapshots)
     nodes = {**node_index(ordered), **copy.deepcopy(dict(extra_nodes or {})), **copy.deepcopy(dict(pool_nodes or {}))}
     validate_layout(layout, nodes)
-    if not ordered:
-        return {
+    quarantine = quarantine or default_quarantine(ordered)
+    validate_quarantine(quarantine, nodes)
+    if any(snapshot.countries for snapshot in ordered):
+        gateway, _ = build_gateway(ordered)
+    else:
+        gateway = {
             "log": {"level": "warn", "timestamp": True},
             "inbounds": [],
             "outbounds": [{"type": "direct", "tag": DIRECT_TAG}],
             "route": {"rules": [], "final": DIRECT_TAG},
         }
-    quarantine = quarantine or default_quarantine(ordered)
-    validate_quarantine(quarantine, nodes)
-    gateway, _ = build_gateway(ordered)
     existing_tags = {
         outbound.get("tag") for outbound in gateway["outbounds"] if isinstance(outbound, dict)
     }

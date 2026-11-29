@@ -204,6 +204,12 @@ def normalize_snapshot(
 def snapshot_from_dict(document: Mapping[str, Any]) -> NormalizedSnapshot:
     if document.get("schema_version") != SNAPSHOT_SCHEMA_VERSION:
         raise SourceError("Unsupported normalized snapshot schema")
+    if document.get("provider") == "pool" and document.get("revision") == "empty":
+        if document.get("countries") not in (None, []):
+            raise SourceError("Empty pool generation must not contain countries")
+        group_id = document.get("group_id")
+        require_group(group_id)
+        return NormalizedSnapshot(group_id, "pool", "empty", ())
     return normalize_snapshot(
         group_id=document.get("group_id"),
         provider=document.get("provider"),

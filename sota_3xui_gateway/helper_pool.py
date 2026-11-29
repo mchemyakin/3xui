@@ -49,7 +49,8 @@ class PoolStore:
                     "node_id": tag,
                     "tag": tag,
                     "country_id": country_id,
-                    "display_name": display_name,
+                    "display_name": tag,
+                    "country_display_name": display_name,
                     "address": address,
                     "outbound": copy.deepcopy(outbound),
                 }
@@ -108,7 +109,8 @@ class PoolStore:
             node["node_id"]: {
                 "node_id": node["node_id"],
                 "country_id": node["country_id"],
-                "display_name": node["display_name"],
+                "display_name": node["display_name"] if node.get("country_display_name") else node["tag"],
+                "country_display_name": node.get("country_display_name") or node["display_name"],
                 "address": node["address"],
                 "outbound": node["outbound"],
             }

@@ -646,6 +646,13 @@ def test_generation_and_pool_delete_controls_have_typed_confirmation():
     assert '"/api/admin/upstream/pool"' in pool
 
 
+def test_groups_render_without_generation_and_pool_labels_include_node_tag():
+    source = JS[JS.index("function renderGroupsPage"):JS.index("function updateCustomState")]
+    assert 'else page.append(renderActiveGroups(payload, { generation_id: null, groups: [], selections: {} }))' in source
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    assert "server.country_display_name || server.display_name" in JS
+
+
 def test_group_nodes_can_be_unassigned_and_group_renamed():
     source = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
     assert "Убрать из групп" in source

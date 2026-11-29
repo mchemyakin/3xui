@@ -43,6 +43,8 @@ def test_import_pool_is_unassigned_and_group_update_can_assign(helper_setup, tmp
     assert len(listed["result"]["groups"]) == 5
     pool_node = listed["result"]["unassigned"][0]["node_id"]
     assert listed["result"]["unassigned"][0]["address"].startswith("192.0.2.")
+    assert listed["result"]["unassigned"][0]["display_name"] == listed["result"]["unassigned"][0]["node_id"]
+    assert listed["result"]["unassigned"][0]["country_display_name"]
 
     assigned = helper.handle(request("group.update", {
         "group_id": "group-1",

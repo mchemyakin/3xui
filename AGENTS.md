@@ -64,7 +64,7 @@
 
 - Не менять существующие панели, firewall, маршруты, Docker-проекты и VPN-службы без прямой необходимости и понятного плана отката.
 - Новые службы запускать под отдельным непривилегированным пользователем, с loopback-only внутренними портами и hardened systemd unit.
-- Dynamic Xray routing синхронизировать по фактическим `inbound.tag` через official template update с backup/static test/read-back. Правило managed outbound должно предшествовать unmanaged catch-all; не менять other rules/clients и не использовать direct fallback вместо отсутствующего managed rule.
+- Dynamic Xray routing синхронизировать по фактическим `inbound.tag` через official template update с backup/static test/read-back. Правило managed outbound должно предшествовать unmanaged catch-all; не менять other rules/clients и не использовать direct fallback вместо отсутствующего managed rule. При отсутствии generation `group.create` может создать synthetic `pool-empty` без Sota snapshots; Custom groups обязаны работать до первого export. Pool node `display_name` = unique tag, страна хранится отдельно в `country_display_name`.
 - Официальный device Local proxy привязывать только к provisioned и успешно connected metadata без HWID: fixed loopback 127.0.0.1 и fleet map group-1=2081/group-2=2082/group-3=2083/group-4=2080/group-5=2084 с `sockopt.domainStrategy=UseIPv4`, backup/static test/read-back и root-only manifest. Bound group сохраняет external route, manual override и auto disabled; helper selection/auto/import не должны перезаписывать её route.
 - Не оставлять публичную панель или подписку без HTTPS и сильной авторизации.
 - Не перезапускать production-службы ради теста, если можно проверить конфигурацию без запуска.

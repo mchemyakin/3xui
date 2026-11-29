@@ -1040,7 +1040,7 @@ class HelperAPI:
                 node = nodes[node_id]
                 country = countries.setdefault(node["country_id"], {
                     "country_id": node["country_id"],
-                    "display_name": node["display_name"],
+                    "display_name": node.get("country_display_name") or node["display_name"],
                     "default": False,
                     "servers": [],
                 })
@@ -1068,6 +1068,7 @@ class HelperAPI:
             server = {
                 "country_id": node["country_id"],
                 "display_name": node["display_name"],
+                "country_display_name": node.get("country_display_name") or node["display_name"],
                 **self._server_catalog(
                     node_id, None, latency_nodes.get(node_id, {}), quarantine.get(node_id),
                     node.get("address"),
@@ -1818,6 +1819,31 @@ class HelperAPI:
             "backup_id": backup["backup_id"],
         }
 
+    def _ensure_empty_generation(self) -> str:
+        active_id = self.generations.active_id()
+        if active_id is not None:
+            return active_id
+        generation_id = "pool-empty"
+        path = self.generations.generations_root / generation_id
+        if not path.exists():
+            self.generations.stage(
+                generation_id,
+                [
+                    {
+                        "schema_version": 1,
+                        "group_id": group.group_id,
+                        "provider": "pool",
+                        "revision": "empty",
+                        "countries": [],
+                    }
+                    for group in GROUPS
+                ],
+            )
+            snapshots = self._snapshots(generation_id)
+            self.group_layouts.save(generation_id, snapshots, [])
+        self.generations.activate(generation_id)
+        return generation_id
+
     def group_create(self, params: dict[str, Any]) -> dict[str, Any]:
         params = _params(
             params,
@@ -1827,9 +1853,7 @@ class HelperAPI:
         create_device = params.get("create_device", False)
         if not isinstance(create_device, bool):
             raise HelperError("invalid_request")
-        active_id = self.generations.active_id()
-        if active_id is None:
-            raise HelperError("not_found")
+        active_id = self._ensure_empty_generation()
         snapshots = self._snapshots(active_id)
         layout = self.group_layouts.get(active_id, snapshots)
         try:

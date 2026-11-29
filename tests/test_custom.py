@@ -1,5 +1,6 @@
 import copy
 import json
+import shutil
 import subprocess
 
 import pytest
@@ -115,6 +116,29 @@ def import_three(helper):
         assert response["ok"] is True
         nodes[transport] = response["result"]["node"]["node_id"]
     return nodes
+
+
+def test_group_create_and_custom_assignment_without_any_generation(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    api.inbounds = []
+    helper.generations.pointer_path.unlink()
+    for generation_id in ("generation-1", "generation-2"):
+        shutil.rmtree(helper.generations.generations_root / generation_id)
+    created_custom = helper.handle(request("custom.import", {"vless": link("tcp")}))
+    assert created_custom["ok"] is True
+
+    created = helper.handle(request("group.create", {"display_name": "Custom only"}))
+
+    assert created["ok"] is True, created
+    assert created["result"]["group"]["group_id"] == "group-6"
+    assert helper.generations.active_id() == "pool-empty"
+    assigned = helper.handle(request("group.update", {
+        "group_id": "group-6",
+        "node_ids": ["custom-1"],
+        "expected_active_id": "pool-empty",
+    }))
+    assert assigned["ok"] is True, assigned
+    assert assigned["result"]["group"]["selected_node_id"] == "custom-1"
 
 
 def test_custom_sidecar_status_is_allowed_during_deployment(tmp_path):

@@ -496,7 +496,7 @@ def _unassigned(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
     return [
-        _fields(item, ("country_id", "display_name")) | _server(item)
+        _fields(item, ("country_id", "display_name", "country_display_name")) | _server(item)
         for item in value
         if isinstance(item, dict)
     ]

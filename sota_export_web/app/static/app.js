@@ -1842,7 +1842,7 @@ function renderActiveGroups(payload, generation) {
     server,
     assignedGroup: null,
     countryId: server.country_id || "—",
-    countryName: server.display_name || server.country_id || "—",
+    countryName: server.country_display_name || server.display_name || server.country_id || "—",
     search: `${server.display_name || ""} ${server.country_id || ""} ${serverDisplayName(server)} ${server.node_id || ""} ${server.address || ""} Unassigned`.toLocaleLowerCase("ru-RU"),
   })));
   container.append(createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar));
@@ -1868,6 +1868,7 @@ function renderGroupsPage(payload, catalog) {
       dom("article", { className: "card", attrs: { id: "export-panel" } })),
     renderGenerationControls(catalog, generation, active));
   if (generation) page.append(active ? renderActiveGroups(payload, generation) : renderReadOnlyGeneration(generation));
+  else page.append(renderActiveGroups(payload, { generation_id: null, groups: [], selections: {} }));
   mainView.replaceChildren(page);
   renderExportPanel();
   scheduleExportPolling();
