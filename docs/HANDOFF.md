@@ -10,6 +10,7 @@
 - Исправлен helper `ReadWritePaths` для `/var/lib/sota-devices`. При серии удалений выявлен systemd start-limit у sing-box; конфиг прошёл static check, служба восстановлена, `StartLimitIntervalSec=0` добавлен при сохранении `Restart=no`.
 - Остановленное state/device `group-6` сохранено, но к активной группе не привязано; отдельно не удалялось.
 - После длительного uptime helper сохранял протухшую 3x-ui session: group.create, client.list и broker.client.list возвращали `xui_error`, тогда как fresh XuiApi login работал. Добавлены reset cookie/CSRF, один reauth+retry только для HTTP 401/403 и явных session/login JSON errors; network/5xx/ordinary validation не повторяются. Ручной restart helper временно подтвердил диагноз: оба list methods восстановились.
+- Production `v1.0.10`: broker server/client list и core client list успешны; временная группа создана с empty inbound и provisioned stopped Docker device, затем штатно удалена. Активных групп нет, 116 nodes unassigned; Sota login/connect/probes не выполнялись.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -45,7 +46,7 @@
 
 ## Проверки
 
-- Helper: **295 passed, 2 skipped** локально.
+- Helper: **301 passed, 2 skipped** локально.
 - Web: **157 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
