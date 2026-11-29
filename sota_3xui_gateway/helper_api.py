@@ -102,6 +102,8 @@ _CLIENT_ID = re.compile(r"core:group-[1-5]|additional:group-[1-9][0-9]*:[A-Za-z0
 _MUTATING_METHODS = frozenset({
     "generation.import",
     "generation.import_pool",
+    "generation.delete",
+    "pool.clear",
     "generation.apply",
     "generation.rollback",
     "selection.set",
@@ -636,6 +638,8 @@ class HelperAPI:
                 "upstream.catalog": self.upstream_catalog,
                 "generation.import": self.generation_import,
                 "generation.import_pool": self.generation_import_pool,
+                "generation.delete": self.generation_delete,
+                "pool.clear": self.pool_clear,
                 "generation.apply": self.generation_apply,
                 "generation.rollback": self.generation_rollback,
                 "selection.set": self.selection_set,
@@ -1218,6 +1222,78 @@ class HelperAPI:
             "counts": generation_summary(snapshots),
             "latency_target_count": len(target_document["targets"]),
             "unassigned_count": len(unassigned_nodes(imported_layout, self._nodes(actual_id))),
+        }
+
+    def generation_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(
+            params,
+            required=("generation_id", "confirm"),
+            optional=("expected_active_id",),
+        )
+        if params["confirm"] is not True:
+            raise HelperError("invalid_request")
+        generation_id = _string(params["generation_id"], maximum=128)
+        expected = self._assert_active(params.get("expected_active_id"))
+        self._snapshots(generation_id)
+        layout = self._layout(generation_id)
+        self.backups.create()
+        if generation_id == expected:
+            for group in sorted(layout, key=lambda item: item["port"]):
+                self.group_delete({
+                    "group_id": group["group_id"],
+                    "expected_active_id": generation_id,
+                    "confirm": True,
+                })
+
+        def finalize() -> None:
+            self.generations.delete(generation_id, expected_active_id=expected)
+            self.group_layouts.delete(generation_id)
+            selections = self.selections.load()
+            selections.pop(generation_id, None)
+            self.selections.save(selections)
+
+        if generation_id == expected:
+            candidate = render_dynamic_gateway((), [], pool_nodes={})
+            backup = self._deploy_candidate(candidate, finalize=finalize, layout=[])
+        else:
+            finalize()
+            backup = {"backup_id": None}
+        return {
+            "generation_id": generation_id,
+            "active_generation_id": self.generations.active_id(),
+            "deleted": True,
+            "backup_id": backup["backup_id"],
+        }
+
+    def pool_clear(self, params: dict[str, Any]) -> dict[str, Any]:
+        params = _params(params, required=("confirm",), optional=("expected_active_id",))
+        if params["confirm"] is not True:
+            raise HelperError("invalid_request")
+        expected = self._assert_active(params.get("expected_active_id"))
+        nodes = self.pool.node_index()
+        if not nodes:
+            return {"deleted": False, "changed": False, "backup_id": None}
+        for path in self.generations.generations_root.iterdir():
+            if not path.is_dir() or path.is_symlink() or path.name.startswith("."):
+                continue
+            for group in self._layout(path.name):
+                if set(group["node_ids"]).intersection(nodes):
+                    raise HelperError("conflict")
+        backup = self._deploy_candidate(
+            render_dynamic_gateway(
+                self._snapshots(expected) if expected else (),
+                self._layout(expected) if expected else [],
+                extra_nodes=self.custom_upstreams.node_index(),
+                pool_nodes={},
+            ),
+            finalize=self.pool.clear,
+            layout=self._layout(expected) if expected else [],
+        )
+        return {
+            "deleted": True,
+            "changed": True,
+            "cleared_nodes": len(nodes),
+            "backup_id": backup["backup_id"],
         }
 
     def _assert_active(self, expected: Any) -> str | None:

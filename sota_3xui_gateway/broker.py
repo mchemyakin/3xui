@@ -261,13 +261,14 @@ class BrokerManager:
         return {"clients": result}
 
     def client_create(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        server_id = _text(params.get("server_id"), 64)
+        raw_server_id = params.get("server_id")
+        server_id = _text(raw_server_id, 64) if raw_server_id is not None else None
         primary = _text(params.get("group_id"), 32)
         groups = _groups(params.get("group_ids") or [primary])
         if primary not in groups:
             raise HelperError("invalid_request")
         metadata = next((item for item in self.store.servers()["servers"] if item["server_id"] == server_id), None)
-        if metadata is None:
+        if server_id is not None and metadata is None:
             raise HelperError("not_found")
         if self._metadata(f"client-{self.store.servers()['next_client_number']}") is not None:
             raise HelperError("conflict")
@@ -314,7 +315,7 @@ class BrokerManager:
         record = {
             "client_id": client_id,
             "server_id": server_id,
-            "display_name": _text(params.get("display_name") or metadata["display_name"]),
+            "display_name": _text(params.get("display_name") or (metadata or {}).get("display_name") or client_id),
             "enabled": True,
             "traffic_limit_bytes": params.get("traffic_limit_bytes", 0),
             "expiry_at": _timestamp(params.get("expiry_at", "1970-01-01T00:00:00Z")),

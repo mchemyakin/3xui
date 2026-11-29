@@ -356,6 +356,28 @@ class GenerationStore:
             _atomic_write(self.pointer_path, _json_bytes(new_pointer))
             return new_pointer
 
+    def delete(
+        self, generation_id: str, *, expected_active_id: str | None = None
+    ) -> None:
+        generation_id = _validate_generation_id(generation_id)
+        with self.lock():
+            pointer = self._read_pointer()
+            active = pointer.get("active") if pointer else None
+            if expected_active_id is not None and active != expected_active_id:
+                raise StateError("Active generation changed during the operation")
+            target = self.generations_root / generation_id
+            if not target.is_dir() or target.is_symlink():
+                raise StateError("Generation does not exist")
+            if active == generation_id:
+                pointer = None
+            elif pointer is not None and pointer.get("previous") == generation_id:
+                pointer.pop("previous", None)
+            if pointer is None:
+                self.pointer_path.unlink(missing_ok=True)
+            else:
+                _atomic_write(self.pointer_path, _json_bytes(pointer))
+            shutil.rmtree(target)
+
     def active_id(self) -> str | None:
         pointer = self._read_pointer()
         return pointer.get("active") if pointer else None

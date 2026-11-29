@@ -268,6 +268,14 @@ def default_results():
             "active_generation_id": "gen-active",
             "counts": {"groups": 1, "countries": 1, "vless": 2, "providers": []},
         },
+        "generation.delete": {
+            "generation_id": "gen-old", "active_generation_id": "gen-active",
+            "deleted": True, "backup_id": "backup-delete", "secret": SECRET,
+        },
+        "pool.clear": {
+            "deleted": True, "changed": True, "cleared_nodes": 2,
+            "backup_id": "backup-pool", "secret": SECRET,
+        },
         "generation.apply": {
             "active_generation_id": "gen-new",
             "previous_generation_id": "gen-active",
@@ -535,6 +543,19 @@ def test_generation_import_same_session_no_export_and_mutations():
             response = client.post(path, json=body)
             assert response.status_code == 200
             assert helper.calls[-1] == (method, body)
+
+        delete = {"confirm": True, "expected_active_id": "gen-active", "operation_id": "generation-delete-1"}
+        response = client.request("DELETE", "/api/admin/upstream/generations/gen-old", json=delete)
+        assert response.status_code == 200
+        assert response.json()["deleted"] is True
+        assert "secret" not in response.text
+        assert helper.calls[-1] == ("generation.delete", {"generation_id": "gen-old", **delete})
+        clear = {"confirm": True, "expected_active_id": "gen-active", "operation_id": "pool-clear-1"}
+        response = client.request("DELETE", "/api/admin/upstream/pool", json=clear)
+        assert response.status_code == 200
+        assert response.json()["cleared_nodes"] == 2
+        assert "secret" not in response.text
+        assert helper.calls[-1] == ("pool.clear", clear)
 
 
 def test_group_create_update_auto_enable_and_sync_routes():

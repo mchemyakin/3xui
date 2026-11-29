@@ -10,7 +10,7 @@ const modalRoot = document.querySelector("#modal-root");
 const routeMeta = {
   dashboard: { title: "Обзор", kicker: "Центр управления", description: "Состояние инфраструктуры и активной конфигурации." },
   groups: { title: "Группы", kicker: "Единый центр управления", description: "Generations, экспорт, узлы и автоматический выбор." },
-  servers: { title: "Ключи для панелей", kicker: "Ключи доступа", description: "Панели, broker clients и VLESS keys." },
+  servers: { title: "Ключи для панелей", kicker: "Ключи доступа", description: "Создание VLESS-ключей напрямую из ваших групп." },
   custom: { title: "Custom upstreams", kicker: "Xray custom nodes", description: "VLESS import, transport, адреса и управление custom upstreams." },
   latency: { title: "Замеры", kicker: "Latency control", description: "Status, schedule, Direct/proxy routes и ручной TCP pass." },
   backups: { title: "Резервные копии", kicker: "Восстановление", description: "Список копий, даты, размеры и создание вручную." },
@@ -783,35 +783,33 @@ function exportStatusContent(job) {
   if (status === "completed_with_errors") container.append(dom("div", { className: "notice warning" }, icon("alert"),
     dom("div", {}, dom("strong", { text: "Импорт недоступен" }), dom("p", { text: "В staged generation можно импортировать только полностью успешный экспорт без ошибок." }))));
   const actions = dom("div", { className: "job-actions" });
+  if (job.download_url) {
+    actions.append(dom("a", { className: "button secondary", attrs: { href: job.download_url, download: true } }, icon("import"), dom("span", { text: "Скачать список ключей (ZIP)" })));
+  }
   if (status === "completed") {
-    const controls = dom("div", { className: "stack small" });
-    const require115 = dom("input", { attrs: { id: "require-115", type: "checkbox" }, props: { checked: true } });
-    const importButton = makeButton("Импортировать в staged", { icon: "import", variant: "primary" });
-    controls.append(dom("label", { className: "checkbox-field", attrs: { for: "require-115" } }, require115,
-      dom("span", { text: "Требовать 115 конфигураций VLESS при импорте" })), importButton);
+    const importButton = makeButton("Импортировать в общий пул", { icon: "import", variant: "primary" });
     importButton.addEventListener("click", async () => {
       const confirmed = await showConfirm({
         title: "Импортировать экспорт?",
-        description: "Архив будет преобразован в новую staged generation. Активная конфигурация не изменится.",
+        description: "Все извлечённые серверы попадут в Unassigned pool. Автогруппы и inbounds не создаются, активная маршрутизация не изменится.",
         target: job.id,
         confirmLabel: "Импортировать",
       });
       if (!confirmed) return;
       await withPending(importButton, async () => {
         try {
-          const result = await api("/api/admin/upstream/import", { method: "POST", body: { job_id: job.id, require_115: require115.checked } });
-          state.selectedGenerationId = result.generation_id || null;
+          const result = await api("/api/admin/upstream/import", { method: "POST", body: { job_id: job.id } });
           state.exportJob = null;
           state.exportPollingError = null;
           stopExportPolling();
-          showToast("Новая staged generation создана. Проверьте её перед применением.", "success");
+          showToast(`В общий пул импортировано серверов: ${result.counts?.nodes ?? result.countries ?? 0}.`, "success");
           await renderRoute();
         } catch (error) {
           handleMutationError(error);
         }
       });
     });
-    actions.append(controls);
+    actions.append(importButton);
   }
   if (!active) {
     const newExport = makeButton("Новый экспорт", { icon: "plus", variant: "secondary", small: true });
@@ -822,6 +820,30 @@ function exportStatusContent(job) {
       renderExportPanel();
     });
     actions.append(newExport);
+    const deleteExport = makeButton("Удалить экспорт", { icon: "close", variant: "danger", small: true });
+    deleteExport.addEventListener("click", async () => {
+      const confirmed = await showConfirm({
+        title: "Удалить export job?",
+        description: "ZIP и извлечённые ключи будут удалены из памяти web-службы. Импортированный pool при этом сохранится.",
+        target: job.id,
+        confirmLabel: "Удалить экспорт",
+        danger: true,
+      });
+      if (!confirmed) return;
+      await withPending(deleteExport, async () => {
+        try {
+          await api(`/api/scans/${encodeURIComponent(job.id)}`, { method: "DELETE" });
+          stopExportPolling();
+          state.exportJob = null;
+          state.exportPollingError = null;
+          renderExportPanel();
+          showToast("Export job и ZIP удалены.", "success");
+        } catch (error) {
+          handleMutationError(error);
+        }
+      });
+    });
+    actions.append(deleteExport);
   }
   if (actions.childElementCount) container.append(actions);
   return container;
@@ -944,6 +966,34 @@ function renderGenerationControls(catalog, generation, active) {
   });
   section.append(dom("div", { className: "generation-list" }, cards));
   if (!generation) return section;
+  const remove = makeButton(active ? "Удалить active generation и её группы" : "Удалить staged generation", { icon: "close", variant: "danger" });
+  remove.addEventListener("click", async () => {
+    const confirmed = await showConfirm({
+      title: "Удалить generation?",
+      description: active
+        ? "Сначала будут удалены managed groups, inbounds, Xray routes и Docker device state/HWID этой active generation. Затем удалятся snapshots и selections. Другие generations не активируются автоматически."
+        : "Snapshots, layout и selections этой staged generation будут удалены. Active generation не изменится.",
+      target: generation.generation_id,
+      confirmLabel: "Удалить generation",
+      danger: true,
+      typedConfirmation: generation.generation_id,
+    });
+    if (!confirmed) return;
+    await withPending(remove, async () => {
+      try {
+        await api(`/api/admin/upstream/generations/${encodeURIComponent(generation.generation_id)}`, {
+          method: "DELETE",
+          body: { confirm: true, expected_active_id: catalog.active_generation_id || null },
+        });
+        state.selectedGenerationId = null;
+        showToast("Generation и её сохранённые ключи удалены.", "success");
+        await renderRoute();
+      } catch (error) {
+        handleMutationError(error);
+      }
+    });
+  });
+  section.append(dom("div", { className: "button-group" }, remove));
   const apply = makeButton("Применить staged", { icon: "check", variant: "primary" });
   apply.disabled = active;
   const rollback = makeButton("Откатить active", { icon: "refresh", variant: "secondary" });
@@ -1557,6 +1607,30 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
   const poolCount = makeBadge("0 из 0", "neutral");
   const selectVisible = makeButton("Выбрать все видимые", { icon: "check", variant: "secondary", small: true });
   const clearSelection = makeButton("Снять выбор", { icon: "close", variant: "secondary", small: true });
+  const clearPool = makeButton("Удалить Sota pool", { icon: "close", variant: "danger", small: true });
+  clearPool.addEventListener("click", async () => {
+    const confirmed = await showConfirm({
+      title: "Удалить все сохранённые Sota keys?",
+      description: "Действие разрешено только если pool nodes не назначены ни в одной generation. Pool credentials будут удалены с сервера. Сначала удалите назначения или generations.",
+      target: "Sota pool",
+      confirmLabel: "Удалить pool",
+      danger: true,
+      typedConfirmation: "Sota pool",
+    });
+    if (!confirmed) return;
+    await withPending(clearPool, async () => {
+      try {
+        await api("/api/admin/upstream/pool", {
+          method: "DELETE",
+          body: { confirm: true, expected_active_id: state.groupsData?.active_generation_id || null },
+        });
+        showToast("Sota pool и сохранённые ключи удалены.", "success");
+        await renderRoute();
+      } catch (error) {
+        handleMutationError(error);
+      }
+    });
+  });
   const content = dom("div", {});
   const filteredEntries = () => {
     const query = search.value.trim().toLocaleLowerCase("ru-RU");
@@ -1636,7 +1710,7 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
     renderPool();
   });
   const section = dom("section", { className: "section unassigned-pool" },
-    sectionHeading("Unassigned pool", "Единый список без автогрупп: search, filters и checkbox assignment.", dom("div", { className: "button-group" }, poolCount, selectVisible, clearSelection)),
+    sectionHeading("Unassigned pool", "Единый список без автогрупп: search, filters и checkbox assignment.", dom("div", { className: "button-group" }, poolCount, selectVisible, clearSelection, clearPool)),
     dom("div", { className: "pool-filters" },
       dom("div", { className: "field" }, dom("label", { text: "Search node/country/address", attrs: { for: search.id } }), search),
       dom("div", { className: "field" }, dom("label", { text: "Country", attrs: { for: country.id } }), country),
@@ -1666,9 +1740,12 @@ function renderActiveGroups(payload, generation) {
   const selectionCount = dom("span", { className: "selection-count", text: "Выбрано: 0" });
   const move = makeButton("Переместить в группу", { icon: "import", variant: "primary" });
   move.disabled = true;
+  const remove = makeButton("Убрать из групп", { icon: "close", variant: "danger" });
+  remove.disabled = true;
   const updateSelection = () => {
     selectionCount.textContent = `Выбрано: ${selectedNodes.size}`;
     move.disabled = selectedNodes.size === 0 || groups.length === 0;
+    remove.disabled = selectedNodes.size === 0 || groups.length === 0;
   };
   move.addEventListener("click", () => {
     const destination = groups.find((group) => group.group_id === target.value);
@@ -1685,14 +1762,50 @@ function renderActiveGroups(payload, generation) {
       success: "Распределение узлов сохранено.",
     });
   });
-  const assignmentBar = dom("section", { className: "assignment-toolbar assignment-sticky", attrs: { "aria-label": "Перемещение выбранных узлов" } },
+  remove.addEventListener("click", async () => {
+    const affected = groups.map((group) => ({
+      group,
+      remaining: groupNodeIds(group).filter((nodeId) => !selectedNodes.has(nodeId)),
+    })).filter((item) => item.remaining.length !== groupNodeIds(item.group).length);
+    if (!affected.length) {
+      showToast("Выбранные узлы уже находятся в Unassigned pool.", "info");
+      return;
+    }
+    const confirmed = await showConfirm({
+      title: "Убрать выбранные узлы из групп?",
+      description: `Будет изменено групп: ${affected.length}. Узлы вернутся в Unassigned pool; сами Sota/Custom credentials не удаляются.`,
+      target: `${selectedNodes.size} nodes`,
+      confirmLabel: "Убрать из групп",
+      danger: true,
+    });
+    if (!confirmed) return;
+    await withPending(remove, async () => {
+      try {
+        for (const item of affected) {
+          await api(`/api/admin/groups/${encodeURIComponent(item.group.group_id)}`, {
+            method: "PATCH",
+            body: {
+              node_ids: item.remaining,
+              auto_select: item.group.auto_select === true,
+              expected_active_id: state.groupsData?.active_generation_id,
+            },
+          });
+        }
+        showToast("Выбранные узлы возвращены в Unassigned pool.", "success");
+        await renderRoute();
+      } catch (error) {
+        handleMutationError(error);
+      }
+    });
+  });
+  const assignmentBar = dom("section", { className: "assignment-toolbar assignment-sticky", attrs: { "aria-label": "Перемещение и удаление выбранных узлов" } },
     dom("div", { className: "assignment-toolbar-copy" }, dom("strong", { text: "Checkbox selection" }), selectionCount,
-      dom("small", { text: "Выберите видимые/текущую страну или отдельные nodes. Кнопка «Сделать основным» выбирает default без confirmation и отключает Auto." })),
-    dom("div", { className: "assignment-controls" }, target, move));
+      dom("small", { text: "Выберите видимые/текущую страну или отдельные nodes. «Убрать из групп» возвращает их в Unassigned pool." })),
+    dom("div", { className: "assignment-controls" }, target, move, remove));
   const renderGroupPanel = (group) => {
     const auto = group.auto || {};
     const selection = selectedForGeneration(generation, group.group_id) || payload.selections?.[group.group_id] || null;
-    const edit = makeButton("Изменить имя", { icon: "settings", variant: "secondary", small: true });
+    const edit = makeButton("Переименовать группу", { icon: "settings", variant: "secondary", small: true });
     edit.addEventListener("click", () => openEditGroupDialog(group, edit));
     const remove = makeButton("Удалить группу", { icon: "close", variant: "danger", small: true });
     remove.addEventListener("click", () => deleteGroup(group, remove));
@@ -2385,41 +2498,8 @@ function checkedGroupIds(container) {
   return [...container.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
 }
 
-function openCreateBrokerServer() {
-  const { dialog, form, body, footer } = createDialog("Новая панель", "Введите только display name. Connection details не требуются.");
-  const name = dom("input", { attrs: { id: "broker-server-name", type: "text", required: true, maxlength: 128, autocomplete: "off", autofocus: true } });
-  const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
-  body.append(dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name), error);
-  const cancel = makeButton("Отмена", { variant: "secondary" });
-  cancel.addEventListener("click", () => dialog.close("cancel"));
-  const save = makeButton("Добавить панель", { icon: "plus", variant: "primary", type: "submit" });
-  footer.append(cancel, save);
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const displayName = name.value.trim();
-    if (!displayName) {
-      error.textContent = "Введите display name.";
-      error.hidden = false;
-      return;
-    }
-    withPending(save, async () => {
-      try {
-        await api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } });
-        dialog.close("created");
-        showToast("Панель создана.", "success");
-        await renderRoute();
-      } catch (requestError) {
-        error.textContent = requestError.message;
-        error.hidden = false;
-      }
-    });
-  });
-}
-
-function openCreateBrokerClient(servers, groups) {
-  const { dialog, form, body, footer } = createDialog("Новый broker client", "Выдача через broker, не через обычную 3x-ui подписку.");
-  const server = dom("select", { attrs: { id: "broker-client-server", required: true } });
-  for (const item of servers) server.append(dom("option", { text: item.display_name || item.server_id, attrs: { value: item.server_id } }));
+function openCreateBrokerClient(groups) {
+  const { dialog, form, body, footer } = createDialog("Новый ключ для панели", "Выберите созданную группу. Дополнительные панели или server records не нужны.");
   const primary = dom("select", { attrs: { id: "broker-client-primary", required: true } });
   for (const group of groups) primary.append(dom("option", { text: `${group.display_name || group.group_id} · ${group.group_id}`, attrs: { value: group.group_id } }));
   const name = dom("input", { attrs: { id: "broker-client-name", type: "text", maxlength: 128, autocomplete: "off", placeholder: "Необязательное display name" } });
@@ -2435,7 +2515,6 @@ function openCreateBrokerClient(servers, groups) {
   });
   const error = dom("p", { className: "form-error", attrs: { role: "alert", hidden: true } });
   body.append(dom("div", { className: "broker-form-grid" },
-      dom("div", { className: "field" }, dom("label", { text: "Server", attrs: { for: server.id } }), server),
       dom("div", { className: "field" }, dom("label", { text: "Primary group", attrs: { for: primary.id } }), primary),
       dom("div", { className: "field" }, dom("label", { text: "Display name", attrs: { for: name.id } }), name),
       dom("div", { className: "field" }, dom("label", { text: "Traffic limit bytes (0 = unlimited)", attrs: { for: quota.id } }), quota),
@@ -2456,7 +2535,6 @@ function openCreateBrokerClient(servers, groups) {
       return;
     }
     const bodyPayload = {
-      server_id: server.value,
       group_id: primary.value,
       group_ids: groupIds,
       traffic_limit_bytes: Number(quota.value),
@@ -2639,7 +2717,7 @@ function renderBrokerClients(clients, groups) {
     const traffic = client.traffic || {};
     return dom("article", { className: "card broker-card" },
       dom("div", { className: "card-heading" },
-        dom("div", {}, dom("h2", { text: client.display_name || client.client_id }), dom("p", { className: "code", text: `${client.client_id} · ${client.server_id}` })),
+        dom("div", {}, dom("h2", { text: client.display_name || client.client_id }), dom("p", { className: "code", text: client.client_id })),
         makeBadge(enabled ? "Enabled" : "Disabled", enabled ? "success" : "warning")),
       dom("dl", { className: "definition-list" },
         dom("div", {}, dom("dt", { text: "Primary" }), dom("dd", { className: "code", text: client.group_id || "—" })),
@@ -2654,27 +2732,21 @@ function renderBrokerClients(clients, groups) {
 
 async function renderServers(version) {
   try {
-    const servers = await api("/api/admin/broker/servers");
-    if (version !== state.routeVersion) return;
     const clients = await api("/api/admin/broker/clients");
     if (version !== state.routeVersion) return;
     const groupPayload = await api("/api/admin/groups");
     if (version !== state.routeVersion) return;
-    const serverList = Array.isArray(servers.servers) ? servers.servers : [];
     const clientList = Array.isArray(clients.clients) ? clients.clients : [];
     const groups = Array.isArray(groupPayload.groups) ? groupPayload.groups : [];
-    const createServer = makeButton("Добавить панель", { icon: "plus", variant: "primary" });
-    createServer.addEventListener("click", openCreateBrokerServer);
-    const createClient = makeButton("Создать client", { icon: "plus", variant: "primary" });
-    createClient.disabled = !serverList.length || !groups.length;
-    createClient.addEventListener("click", () => openCreateBrokerClient(serverList, groups));
+    const createClient = makeButton("Создать ключ", { icon: "plus", variant: "primary" });
+    createClient.disabled = !groups.length;
+    createClient.addEventListener("click", () => openCreateBrokerClient(groups));
     mainView.replaceChildren(dom("div", { className: "stack" },
       dom("div", { className: "notice" }, icon("shield"),
-        dom("div", {}, dom("strong", { text: "Broker выдача" }), dom("p", { text: "Панели и broker clients не являются обычными клиентами 3x-ui. UUID и subId не отображаются; VLESS keys открываются только по явному действию." }))),
+        dom("div", {}, dom("strong", { text: "Ключи для внешних панелей" }), dom("p", { text: "Выберите уже созданную группу и получите VLESS. Промежуточные панели создавать не нужно. UUID и subId в списке не отображаются." }))),
       dom("section", { className: "section" },
-        sectionHeading("Панели", "Список панелей и создание по display name.", createServer),
-        serverList.length ? dom("div", { className: "button-group" }, serverList.map((server) => makeBadge(`${server.display_name || server.server_id} · ${server.server_id}`, "accent", "server"))) : dom("div", { className: "card" }, emptyState("Панелей пока нет", "Добавьте первую панель для broker выдачи.", "server"))),
-      dom("section", { className: "section" }, sectionHeading("Broker clients", "Groups, traffic, quota, expiry и enabled.", createClient), renderBrokerClients(clientList, groups)),
+        sectionHeading("Ключи из групп", "Primary/multi groups, traffic, quota, expiry и enabled.", createClient),
+        renderBrokerClients(clientList, groups)),
     ));
   } catch (error) {
     if (version === state.routeVersion) mainView.replaceChildren(errorState(error, renderRoute));

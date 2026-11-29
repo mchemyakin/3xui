@@ -190,6 +190,10 @@ class LatencyRefreshRequest(RequiredOperationRequest):
         return value
 
 
+class GenerationDeleteRequest(LatencyRefreshRequest):
+    expected_active_id: str | None = Field(default=None, max_length=128)
+
+
 class LatencySettingsRequest(RequiredOperationRequest):
     enabled: StrictBool | None = None
     interval_min_seconds: StrictInt | None = Field(default=None, ge=300, le=604800)
@@ -658,6 +662,10 @@ def sanitize_helper_result(method: str, value: dict[str, Any]) -> dict[str, Any]
         return _fields(value, ("active_generation_id", "group_ids", "changed", "backup_id"))
     if method == "inbound.sync_dynamic_routes":
         return _fields(value, ("synced", "changed", "backup_id"))
+    if method == "generation.delete":
+        return _fields(value, ("generation_id", "active_generation_id", "deleted", "changed", "backup_id"))
+    if method == "pool.clear":
+        return _fields(value, ("deleted", "changed", "cleared_nodes", "backup_id"))
     if method == "generation.import_pool":
         counts = _fields(value.get("counts"), ("nodes", "countries", "providers"))
         return _fields(value, ("pool_id", "active_pool_id", "active_generation_id", "staged")) | {
@@ -885,6 +893,23 @@ async def import_upstream(payload: ImportRequest, request: Request):
             **payload.model_dump(include={"pool_id", "operation_id"}, exclude_none=True),
         },
     )
+
+
+@router.delete("/upstream/generations/{generation_id}")
+async def delete_generation(generation_id: str, payload: GenerationDeleteRequest, request: Request):
+    return await _call(
+        request,
+        "generation.delete",
+        {
+            "generation_id": generation_id,
+            **payload.model_dump(),
+        },
+    )
+
+
+@router.delete("/upstream/pool")
+async def clear_pool(payload: GenerationDeleteRequest, request: Request):
+    return await _call(request, "pool.clear", payload.model_dump())
 
 
 @router.post("/upstream/apply")

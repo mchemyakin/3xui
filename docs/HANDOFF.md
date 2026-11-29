@@ -18,6 +18,9 @@
 - По явному разрешению владельца последовательно проверены 3 DE Sota nodes через group-14 SOCKS + один HTTPS each. Все завершились SSL handshake error; дальше Sota probes остановлены. Это не доказывает блокировку аккаунта. Последний selected — третий cached DE candidate.
 - Custom assignment падал потому что `CUSTOM_XRAY_SERVICE` был в RESTARTABLE, но отсутствовал в STATUS_SERVICES: verify вызывал invalid_request, rollback удалял config и перезапускал sidecar без него. Добавлены status allowlist + web sanitizer + regression test. Production `v1.0.14`: custom-1 назначен в group-16, sidecar active, loopback HTTPS 204.
 - Public broker E2E: временный client-5, raw VLESS render, isolated loopback Xray static test, public group-16 inbound, custom upstream, HTTPS 204. Секретный контент не логировался; временный Xray остановлен и config удалён. Cleanup revoke выявил несовместимый update: canonical `POST panel/api/clients/update/{email}?inboundIds={id}`, body = client directly (не envelope). Исправлено по официальному 3x-ui v3.11.0 controller с payload/path tests. Production `v1.0.16`: revoke client-5 успешен, remaining occurrences disabled, metadata disabled; client-3/client-4 не изменялись.
+- Добавлены generation.delete (staged и active с последовательным managed group cleanup), pool.clear с cross-generation assignment guard, export job delete, ZIP download и bulk unassign nodes. Active/pool delete требуют typed confirmation. Текущие production generations/groups агентом не удалялись.
+- Broker web больше не требует panels/server records: ключ создаётся прямо из group. Legacy server state не отображается; server_id optional для совместимости. Rename group остаётся доступен явной кнопкой.
+- Import 422 исправлен: удалён legacy require_115 из pool UI; подпись соответствует Unassigned pool, без staged generation/autogroups.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -53,15 +56,15 @@
 
 ## Проверки
 
-- Helper: **305 passed, 2 skipped** локально.
-- Web: **157 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
+- Helper: **309 passed, 2 skipped** локально.
+- Web: **160 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.16`.
-- Commit subject: `Use canonical 3x-ui client update payload` + handoff follow-up.
-- Source asset: `3xui-1.0.16-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.17`.
+- Commit subject: `Add complete generation and pool cleanup` + handoff follow-up.
+- Source asset: `3xui-1.0.17-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

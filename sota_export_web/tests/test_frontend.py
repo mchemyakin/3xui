@@ -501,21 +501,18 @@ def test_accessibility_responsive_and_pending_basics():
 
 def test_broker_servers_page_loads_panels_clients_and_keys_without_tokens_or_exports():
     page = JS[JS.index("async function renderServers"):JS.index("const routeRenderers")]
-    assert 'api("/api/admin/broker/servers")' in page
+    assert 'api("/api/admin/broker/servers")' not in page
     assert 'api("/api/admin/broker/clients")' in page
     assert 'api("/api/admin/groups")' in page
     assert "renderBrokerClients(clientList, groups)" in page
     assert "renderBrokerTokens" not in JS
-    assert 'sectionHeading("Панели"' in page
-    assert 'sectionHeading("Broker clients"' in page
+    assert 'sectionHeading("Ключи из групп"' in page
+    assert "openCreateBrokerServer" not in JS
+    assert "Добавить панель" not in JS
     assert "Tokens и HTTPS exports" not in JS
     assert "HTTPS exports" not in JS
     assert "/api/admin/broker/tokens" not in JS
     assert "/api/broker/exports/" not in JS
-    create = JS[JS.index("function openCreateBrokerServer"):JS.index("function openCreateBrokerClient")]
-    assert 'api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } })' in create
-    assert "openCreateBrokerServer" in JS
-    assert "server.display_name" in page
     clients = JS[JS.index("function renderBrokerClients"):JS.index("async function renderServers")]
     assert "toggleBrokerKeys" in clients
     assert "Ключи VLESS" in clients
@@ -525,7 +522,8 @@ def test_broker_servers_page_loads_panels_clients_and_keys_without_tokens_or_exp
 
 def test_broker_client_create_update_attach_detach_and_typed_revoke():
     create = JS[JS.index("function openCreateBrokerClient"):JS.index("function openEditBrokerClient")]
-    assert "server_id: server.value" in create
+    assert "server_id" not in create
+    assert "broker-client-server" not in create
     assert "group_id: primary.value" in create
     assert "group_ids: groupIds" in create
     assert "traffic_limit_bytes: Number(quota.value)" in create
@@ -592,7 +590,7 @@ def test_broker_responsive_cards_and_no_ordinary_subscription_clients():
     assert ".raw-token" not in CSS
     assert ".export-link" not in CSS
     assert ".broker-grid,.broker-form-grid,.checkbox-grid,.device-form" in CSS
-    assert "не являются обычными клиентами 3x-ui" in JS
+    assert "Промежуточные панели создавать не нужно" in JS
     assert "renderSubscriptions" not in JS
     assert "/api/admin/subscriptions" not in JS
     assert "client_id" in JS
@@ -621,6 +619,38 @@ def test_device_panel_status_fields_and_secret_lifecycle():
     assert "clearDeviceAccessKeys();\n  state.csrfToken = null;" in JS
     assert "device.hwid" not in JS
     assert "local_auth" not in JS
+
+
+def test_pool_export_import_download_and_delete_job():
+    source = JS[JS.index("function exportStatusContent"):JS.index("function renderExportPanel")]
+    assert "require_115" not in source
+    assert "require115" not in source
+    assert 'body: { job_id: job.id }' in source
+    assert "Импортировать в общий пул" in source
+    assert "Скачать список ключей (ZIP)" in source
+    assert "job.download_url" in source
+    assert 'method: "DELETE"' in source
+    assert "Удалить экспорт" in source
+
+
+def test_generation_and_pool_delete_controls_have_typed_confirmation():
+    generations = JS[JS.index("function renderGenerationControls"):JS.index("function autoToggle")]
+    assert "Удалить staged generation" in generations
+    assert "Удалить active generation и её группы" in generations
+    assert "typedConfirmation: generation.generation_id" in generations
+    assert "/api/admin/upstream/generations/" in generations
+    pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
+    assert "Удалить Sota pool" in pool
+    assert 'typedConfirmation: "Sota pool"' in pool
+    assert '"/api/admin/upstream/pool"' in pool
+
+
+def test_group_nodes_can_be_unassigned_and_group_renamed():
+    source = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    assert "Убрать из групп" in source
+    assert "Переименовать группу" in source
+    assert "node_ids: item.remaining" in source
+    assert "method: \"PATCH\"" in source
 
 
 def test_device_start_stop_login_actions_do_not_auto_login_or_connect():

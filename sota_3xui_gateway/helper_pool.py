@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -71,6 +72,11 @@ class PoolStore:
         _atomic_write(self._path(pool_id), _json_bytes(document))
         _atomic_write(self.pointer_path, _json_bytes({"schema_version": 1, "active_pool_id": pool_id}))
         return self.load(pool_id)
+
+    def clear(self) -> None:
+        if self.root.exists():
+            shutil.rmtree(self.root)
+        _private_dir(self.root)
 
     def active_id(self) -> str | None:
         if not self.pointer_path.exists():

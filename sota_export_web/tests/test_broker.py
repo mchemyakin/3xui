@@ -142,7 +142,6 @@ def test_broker_admin_crud_operation_ids_and_sanitized_dto():
         assert_admin_sanitized(response)
 
         payload = {
-            "server_id": "server-1",
             "group_id": "group-1",
             "group_ids": ["group-1", "group-2"],
             "display_name": "Client",

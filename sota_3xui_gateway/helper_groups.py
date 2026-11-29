@@ -412,6 +412,13 @@ def render_dynamic_gateway(
     ordered = tuple(snapshots)
     nodes = {**node_index(ordered), **copy.deepcopy(dict(extra_nodes or {})), **copy.deepcopy(dict(pool_nodes or {}))}
     validate_layout(layout, nodes)
+    if not ordered:
+        return {
+            "log": {"level": "warn", "timestamp": True},
+            "inbounds": [],
+            "outbounds": [{"type": "direct", "tag": DIRECT_TAG}],
+            "route": {"rules": [], "final": DIRECT_TAG},
+        }
     quarantine = quarantine or default_quarantine(ordered)
     validate_quarantine(quarantine, nodes)
     gateway, _ = build_gateway(ordered)

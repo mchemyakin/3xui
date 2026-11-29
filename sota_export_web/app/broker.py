@@ -47,7 +47,7 @@ class ServerCreate(OperationRequest):
 
 
 class ClientCreate(OperationRequest):
-    server_id: str = Field(pattern=r"^server-[1-9][0-9]*$")
+    server_id: str | None = Field(default=None, pattern=r"^server-[1-9][0-9]*$")
     group_id: str = Field(pattern=r"^group-[1-9][0-9]*$")
     group_ids: list[str] | None = None
     display_name: str | None = Field(default=None, max_length=128)

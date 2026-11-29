@@ -21,6 +21,21 @@ def create_client(helper, server_id, groups=None):
     }))
 
 
+def test_broker_client_can_be_created_directly_from_group_without_server(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+
+    created = helper.handle(request("broker.client.create", {
+        "group_id": "group-1",
+        "group_ids": ["group-1"],
+        "display_name": "Direct group key",
+    }))
+
+    assert created["ok"] is True
+    assert created["result"]["client"]["server_id"] is None
+    assert created["result"]["client"]["group_id"] == "group-1"
+    assert api.client_add_calls[-1][1]["email"] == "client-1"
+
+
 def test_broker_client_lifecycle_quota_attach_detach_and_render(helper_setup):
     helper, _, backups, api, *_ = helper_setup
     server_id = create_server(helper)

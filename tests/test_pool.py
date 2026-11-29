@@ -53,6 +53,41 @@ def test_import_pool_is_unassigned_and_group_update_can_assign(helper_setup, tmp
     assert helper.pool.latency_targets()[pool_node]["address"].startswith("192.0.2.")
 
 
+def test_pool_clear_requires_unassigned_nodes_and_removes_credentials(helper_setup, tmp_path):
+    helper, _, _, _, *_ = helper_setup
+    export = tmp_path / "pool-export"
+    write_sotaexport(export, make_snapshots(revision="pool-r1"))
+    imported = helper.handle(request("generation.import_pool", {
+        "connection_list": json.loads((export / "connection-list.json").read_text()),
+        "sing_box_outbounds": json.loads((export / "sing-box-outbounds.json").read_text()),
+        "pool_id": "pool-main",
+    }))
+    assert imported["ok"] is True
+    pool_node = imported["result"]["pool_id"]
+    listed = helper.handle(request("group.list"))
+    node_id = listed["result"]["unassigned"][0]["node_id"]
+    helper.handle(request("group.update", {
+        "group_id": "group-1", "node_ids": [node_id], "expected_active_id": "generation-1",
+    }))
+
+    blocked = helper.handle(request("pool.clear", {
+        "confirm": True, "expected_active_id": "generation-1",
+    }))
+    assert blocked["error"]["code"] == "conflict"
+    assert helper.pool.active_id() == pool_node
+
+    helper.handle(request("group.update", {
+        "group_id": "group-1", "node_ids": [], "expected_active_id": "generation-1",
+    }))
+    cleared = helper.handle(request("pool.clear", {
+        "confirm": True, "expected_active_id": "generation-1",
+    }))
+    assert cleared["ok"] is True
+    assert cleared["result"]["cleared_nodes"] == 20
+    assert helper.pool.active_id() is None
+    assert not list(helper.pool.root.glob("*.json"))
+
+
 def test_import_pool_rejects_require_115_and_duplicate_tags(helper_setup, tmp_path):
     helper = helper_setup[0]
     export = tmp_path / "pool-export"

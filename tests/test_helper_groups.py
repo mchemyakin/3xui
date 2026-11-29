@@ -210,6 +210,47 @@ def test_static_group_delete_failure_restores_exact_inbound_without_layout_reali
     assert len(backups.created) == 1
 
 
+def test_staged_generation_delete_preserves_active_and_removes_layout(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    original = copy.deepcopy(api.inbounds)
+
+    deleted = helper.handle(request("generation.delete", {
+        "generation_id": "generation-2",
+        "expected_active_id": "generation-1",
+        "confirm": True,
+    }))
+
+    assert deleted["ok"] is True, deleted
+    assert deleted["result"]["active_generation_id"] == "generation-1"
+    assert helper.generations.active_id() == "generation-1"
+    assert not (helper.generations.generations_root / "generation-2").exists()
+    assert api.inbounds == original
+
+
+def test_active_generation_delete_removes_groups_inbounds_and_cached_snapshots(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+
+    deleted = helper.handle(request("generation.delete", {
+        "generation_id": "generation-1",
+        "expected_active_id": "generation-1",
+        "confirm": True,
+    }))
+
+    assert deleted["ok"] is True, deleted
+    assert deleted["result"]["active_generation_id"] is None
+    assert helper.generations.active_id() is None
+    assert not (helper.generations.generations_root / "generation-1").exists()
+    assert api.inbounds == []
+    assert not any(
+        item.get("tag", "").startswith("sota-group-")
+        for item in api.xray_template["outbounds"]
+    )
+    assert not any(
+        item.get("outboundTag", "").startswith("sota-group-")
+        for item in api.xray_template["routing"]["rules"]
+    )
+
+
 def test_arbitrary_reassignment_no_duplicates_unassigned_and_edit_stability(helper_setup):
     helper, deployment, backups, api, override_path, poland_config = helper_setup
     nodes = helper._snapshots("generation-1")
