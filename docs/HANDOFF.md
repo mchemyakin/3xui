@@ -30,6 +30,7 @@
 - `group.create` при отсутствии generations создаёт synthetic `pool-empty` без Sota snapshots; Custom-only create/assignment/sidecar regression проходит. Empty snapshot normalization/layout/render поддержаны без подмены upstream.
 - Pool Unassigned теперь показывает unique node tag вместо одинакового названия страны; `country_display_name` сохраняется отдельно и для старых pools.
 - Production `v1.0.20`: временная Custom group создана без Sota import, custom node назначен, broker client без server record создан и permanent deleted, group удалена. Read-back Unassigned labels подтверждают unique node tags; все services active.
+- 3x-ui restart со stale cookie вызывал `securecookie: the value is not valid` и одновременный сбой broker.client.list/client.list. Добавлен `cookie` как auth-expired marker: reset cookies/CSRF + один reauth+retry; regression воспроизводит точный production response.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -65,15 +66,15 @@
 
 ## Проверки
 
-- Helper: **313 passed, 2 skipped** локально.
+- Helper: **314 passed, 2 skipped** локально.
 - Web: **164 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.20`.
-- Commit subject: `Allow custom groups without Sota generation` + handoff follow-up.
-- Source asset: `3xui-1.0.20-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.21`.
+- Commit subject: `Handle invalid 3x-ui securecookie sessions` + handoff follow-up.
+- Source asset: `3xui-1.0.21-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

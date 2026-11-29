@@ -293,7 +293,7 @@ class XuiApi:
             message = document.get("msg")
             auth_expired = isinstance(message, str) and any(
                 marker in message.casefold()
-                for marker in ("login", "session", "unauthorized", "forbidden", "csrf")
+                for marker in ("login", "session", "unauthorized", "forbidden", "csrf", "cookie")
             )
             if auth_expired and self._logged_in:
                 if _reauthenticate:

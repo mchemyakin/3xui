@@ -391,7 +391,7 @@ def test_additional_client_create_and_noop_preserves_existing_state(tmp_path, fa
     assert state.sub_id not in repr(state)
 
 
-@pytest.mark.parametrize("expired_kind", ["http401", "http403", "json-session"])
+@pytest.mark.parametrize("expired_kind", ["http401", "http403", "json-session", "securecookie"])
 def test_api_reauthenticates_expired_session_and_refreshes_csrf(expired_kind):
     api = XuiApi(fake_connection())
     api._logged_in = True
@@ -421,7 +421,10 @@ def test_api_reauthenticates_expired_session_and_refreshes_csrf(expired_kind):
                     raise urllib.error.HTTPError(
                         request.full_url, int(expired_kind[-3:]), "expired", None, None
                     )
-                return Response({"success": False, "msg": "Session expired"})
+                return Response({"success": False, "msg": (
+                    "Something went wrong (securecookie: the value is not valid\n)"
+                    if expired_kind == "securecookie" else "Session expired"
+                )})
             if path == "panel/api/inbounds/list":
                 return Response({"success": True, "obj": []})
             if path == "csrf-token":
