@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer, the root helper and si
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.10` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.11` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.10/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.11/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.10` source archive, including `sota_export_web`, before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.11` source archive, including `sota_export_web`, before installing it.
 2. Downloads official 3x-ui `v3.11.0`, verifies its pinned SHA-256 digest, installs the native `/usr/local/x-ui` layout, and completes its HTTPS/API health checks first.
 3. Generates persistent random admin credentials and random panel/subscription paths only on a fresh install. The certificate contains the server IPv4 SAN.
 4. Uses admin TCP `18443`, subscription TCP `18444`, and reserves TCP `38443` for a future AUTO inbound without creating that inbound.
@@ -257,7 +257,7 @@ Selected custom nodes use the hardened `sota-xray-custom` sidecar instead of sin
 
 `broker.server.list/create` and `broker.client.list/create/attach/detach/update/revoke` manage external server/client identities across dynamic groups. Each server has one stable client identity; additional groups share its UUID/subId through official add/attach/detach, never `inbounds.update` or `clients/del`. Create and mutations use SQLite/config/state backups, read-back verification, and explicit partial resume without blind retries. Client quotas use native `totalGB`, `expiryTime`, and `limitIp`, while multi-group traffic is reported once from the global ClientRecord rather than summed per inbound.
 
-`broker.token.list/create/rotate/revoke` stores only SHA-256 token digests in root-only `broker-tokens.json`; raw tokens never enter helper responses or the operation journal. Tokens carry stable `token_id`, `export_id`, client, group/format scope, creation/expiry, and revocation metadata. Client revocation also disables the VLESS ClientRecord through the official update API and revokes all its tokens.
+`broker.token.list/create/rotate/revoke` stores only SHA-256 token digests in root-only `broker-tokens.json`; raw tokens never enter helper responses or the operation journal. Tokens carry stable `token_id`, `export_id`, client, group/format scope, creation/expiry, and revocation metadata. Client revocation verifies the UUID/subscription identity of every remaining occurrence, disables it through the official update API even when the primary group was deleted, and revokes all tokens. If all managed inbounds are already gone, revocation still disables broker metadata and tokens without inventing an API target.
 
 `broker.render` produces deterministic `raw`, `xray.json`, and `sing-box.json` documents in primary-first then sorted-group order. Render is read-only and fails closed on attachment/identity drift. It contains only the client UUID and public endpoint/SNI/REALITY public key/short ID/fingerprint/flow, with no Sota upstream UUIDs, HWID, private keys, selectors, or health checks. Public hosts and REALITY public parameters come from confirmed target-group metadata. Broker server/token state is root-only mode `0600` in `broker-servers.json` and `broker-tokens.json` under the helper state directory.
 
@@ -296,7 +296,7 @@ systemctl daemon-reload
 systemctl reset-failed x-ui
 ```
 
-These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.10 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
+These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.11 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
 
 ## Five-device Docker fleet (group-1 through group-5)
 
@@ -389,4 +389,4 @@ Not covered by CI: a public browser's trust flow, real upstream VPN connectivity
 
 ## Release packaging
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.10 version default is preparation only and does not itself create a tag or release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.11 version default is preparation only and does not itself create a tag or release.

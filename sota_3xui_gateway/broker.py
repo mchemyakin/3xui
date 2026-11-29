@@ -441,15 +441,21 @@ class BrokerManager:
         metadata = self._metadata(state.email)
         if metadata is None:
             raise HelperError("not_found")
-        self._verify(state)
+        occurrences = self._occurrences(state.email)
+        identities = {
+            (client.get("id"), client.get("subId")) for _, _, client in occurrences
+        }
+        if identities - {(state.client_uuid, state.sub_id)}:
+            raise HelperError("xui_error")
         backup = self.services.backup()
         self.services.backup_state(backup["backup_id"])
-        current = self._occurrences(state.email)[0][2]
-        updated = copy.deepcopy(current)
-        updated["enable"] = False
-        self.services.api.update_client(self._inbound(state.group_id)["id"], updated)
-        occurrences = self._occurrences(state.email)
-        if any(client.get("enable") is not False for _, _, client in occurrences):
+        for group_id, inbound, current in occurrences:
+            target = self._inbound(group_id, [inbound])
+            updated = copy.deepcopy(current)
+            updated["enable"] = False
+            self.services.api.update_client(target["id"], updated)
+        remaining = self._occurrences(state.email)
+        if any(client.get("enable") is not False for _, _, client in remaining):
             raise HelperError("xui_error")
         document = self.store.servers()
         for item in document["clients"]:

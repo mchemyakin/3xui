@@ -164,7 +164,7 @@ gui_type_file() {
     cp "$1" "$staged"
     chmod 0600 "$staged"
     chown 10001:10001 "$staged"
-    gui_exec xdotool type --file "$staged"
+    gui_exec xdotool type --file "/home/sota/.device-action/access-key"
 }
 
 gui_type_text() {

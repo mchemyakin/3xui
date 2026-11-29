@@ -162,7 +162,11 @@ case "$command" in
             if [[ "${2:-}" == --file && "${3:-}" == - ]]; then
                 data=$(cat)
             elif [[ "${2:-}" == --file ]]; then
-                data=$(cat "$3")
+                input_path=$3
+                if [[ "$input_path" == /home/sota/* ]]; then
+                    input_path="$SOTA_DEVICE_STATE_ROOT/$SOTA_DEVICE_ID/home/${input_path#/home/sota/}"
+                fi
+                data=$(cat "$input_path")
             else
                 data=$(cat)
             fi
@@ -288,6 +292,8 @@ def test_login_secret_is_private_and_reused_without_second_gui_login(action_env)
     assert secret_file.read_text() == SECRET
     log = action_env["docker_log"].read_text(encoding="utf-8")
     assert SECRET not in log
+    assert "xdotool type --file /home/sota/.device-action/access-key" in log
+    assert "xdotool type --file /var/lib/" not in log
     assert log.count("mousemove 640 712 click 1") == 1
     assert not list((action_env["state"] / "home" / ".device-action").glob("*.png"))
     original = identity.read_bytes()

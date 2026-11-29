@@ -1166,7 +1166,8 @@ function renderDevicePanel(group, generation, device) {
     dom("div", { className: "device-form" },
       dom("div", { className: "field" }, dom("label", { text: "Sota access key / Device ID", attrs: { for: access.id } }), access),
       dom("div", { className: "field" }, dom("label", { text: "country_id (фильтр)", attrs: { for: country.id } }), country),
-      dom("div", { className: "field" }, dom("label", { text: "Exact server", attrs: { for: server.id } }), server, list)),
+      dom("div", { className: "field" }, dom("label", { text: "Сервер для Connect (точный tag)", attrs: { for: server.id } }), server, list,
+        dom("p", { className: "field-hint", text: "Нужен только для подключения официального Docker-клиента. Не меняет основной upstream группы." }))),
     dom("div", { className: "device-actions" }, start, stop, login, connect, disconnect, check),
     dom("div", { className: "device-idle-form" },
       dom("label", { className: "checkbox-field", attrs: { for: idleEnabled.id } }, idleEnabled,
@@ -2629,8 +2630,10 @@ function renderBrokerClients(clients, groups) {
     const attach = makeButton("Groups", { icon: "groups", variant: "secondary", small: true });
     attach.addEventListener("click", () => openBrokerAttachments(client, groups));
     const revoke = makeButton("Revoke", { icon: "close", variant: "danger", small: true });
+    revoke.disabled = !enabled;
     revoke.addEventListener("click", () => revokeBrokerClient(client, revoke));
     const keys = makeButton("Ключи VLESS", { icon: "import", variant: "primary", small: true });
+    keys.disabled = !enabled;
     const keysBox = dom("div", { className: "client-keys", attrs: { hidden: true } });
     keys.addEventListener("click", () => toggleBrokerKeys(client, keys, keysBox));
     const traffic = client.traffic || {};

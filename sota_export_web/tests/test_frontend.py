@@ -519,6 +519,8 @@ def test_broker_servers_page_loads_panels_clients_and_keys_without_tokens_or_exp
     clients = JS[JS.index("function renderBrokerClients"):JS.index("async function renderServers")]
     assert "toggleBrokerKeys" in clients
     assert "Ключи VLESS" in clients
+    assert "revoke.disabled = !enabled" in clients
+    assert "keys.disabled = !enabled" in clients
 
 
 def test_broker_client_create_update_attach_detach_and_typed_revoke():
@@ -644,6 +646,8 @@ def test_device_exact_server_connect_disconnect_and_single_check_refresh():
     assert "const allowed = new Set(entries.map((entry) => entry.tag));" in panel
     assert "if (!allowed.has(exactServer))" in panel
     assert "{ server: exactServer, confirm: true }" in panel
+    assert "Сервер для Connect (точный tag)" in panel
+    assert "Не меняет основной upstream группы" in panel
     assert 'run("disconnect", disconnect, {}, { confirmTitle: "Disconnect Sota device?"' in panel
     assert 'run("check", check, {}, { success: "Пинг обновлён; device.list перезагружен." }));' in panel
     groups = JS[JS.index("async function renderGroups"):JS.index("function customIsAssigned")]

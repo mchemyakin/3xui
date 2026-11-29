@@ -130,6 +130,50 @@ def test_broker_client_lifecycle_quota_attach_detach_and_render(helper_setup):
     assert all(client["subId"] == state.sub_id for client in clients)
 
 
+def test_broker_revoke_after_primary_group_was_deleted(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    server_id = create_server(helper)
+    created = create_client(helper, server_id)
+    assert created["ok"] is True
+
+    deleted = helper.handle(request("group.delete", {
+        "group_id": "group-1", "expected_active_id": "generation-1", "confirm": True,
+    }))
+    assert deleted["ok"] is True
+    revoked = helper.handle(request("broker.client.revoke", {
+        "client_id": "client-1", "confirm": True,
+    }))
+
+    assert revoked["ok"] is True
+    assert revoked["result"]["changed"] is True
+    listed = helper.handle(request("broker.client.list"))
+    assert listed["result"]["clients"][0]["enabled"] is False
+    clients = [
+        client for inbound in api.inbounds
+        for client in json.loads(inbound["settings"])["clients"]
+        if client["email"] == "client-1"
+    ]
+    assert clients
+    assert all(client["enable"] is False for client in clients)
+
+
+def test_broker_revoke_when_all_group_inbounds_are_gone(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    server_id = create_server(helper)
+    created = create_client(helper, server_id)
+    assert created["ok"] is True
+    api.inbounds = []
+
+    revoked = helper.handle(request("broker.client.revoke", {
+        "client_id": "client-1", "confirm": True,
+    }))
+
+    assert revoked["ok"] is True
+    assert api.client_update_calls == []
+    listed = helper.handle(request("broker.client.list"))
+    assert listed["result"]["clients"][0]["enabled"] is False
+
+
 def test_broker_create_partial_resume_and_fail_closed_render(helper_setup):
     helper, _, _, api, *_ = helper_setup
     server_id = create_server(helper)
