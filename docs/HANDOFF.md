@@ -5,12 +5,16 @@
 - Сервер: production host (sanitized).
 - Root-only backup latency settings создан в `/root/sota-latency-backups/<backup-id>`; точный id не публикуется.
 - Helper pool+VLESS-only и web patch активны. Sota export state/generation не изменялись; подтверждено SHA-256 `active.json`.
+- Groups UI переведён на вертикальные accessible tabs: одна группа на строку, только выбранная группа развёрнута. Tokens/HTTPS exports удалены из web UI; VLESS keys для broker clients сохранены.
+- Real create/provision проверены на временной группе без Sota login/connect; группа затем штатно удалена. Legacy `group-1..5` и незавершённые `group-8..10` удалены по явному запросу владельца; активных групп нет, 116 nodes возвращены в unassigned pool.
+- Исправлен helper `ReadWritePaths` для `/var/lib/sota-devices`. При серии удалений выявлен systemd start-limit у sing-box; конфиг прошёл static check, служба восстановлена, `StartLimitIntervalSec=0` добавлен при сохранении `Restart=no`.
+- Остановленное state/device `group-6` сохранено, но к активной группе не привязано; отдельно не удалялось.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
 
 - Pool import выполнен offline из уже существующего sanitized generation; access key и pool secrets не публикуются.
-- Large list UI включает server-side pagination, country/status/latency filters, search и сохранение selection; идентификаторы upstream credentials в DTO не попадают.
+- Large list UI включает country/status/latency filters, search, collapsible country blocks и сохранение selection без pagination; идентификаторы upstream credentials в DTO не попадают.
 - Device lifecycle/idle действия fail-closed и не запускают периодические network probes.
 - Sota export HTTP 408 на этапе profile обрабатывается как blocked без retry, ZIP/pool import и Sota login не выполнялись.
 - Broker admin mutation exemption ограничен authenticated admin route; public broker exports продолжают требовать scoped Bearer token и revocation checks.
@@ -40,14 +44,15 @@
 
 ## Проверки
 
-- Helper: **294 passed**.
-- Web: **155 passed, 3 skipped** локально и **158 passed** в Linux CI; одно существующее StarletteDeprecationWarning.
+- Helper: **295 passed, 2 skipped** локально.
+- Web: **157 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
+- GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.7`.
-- Commit subject: `Add Sota server pool workflow`.
-- Source asset: `3xui-1.0.7-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.9`.
+- Commit subject: `Fix group management workflow` + final sing-box unit/handoff follow-up.
+- Source asset: `3xui-1.0.9-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**
