@@ -435,9 +435,12 @@ class XuiApi:
         )
 
     def update_client(self, inbound_id: int, client: Mapping[str, Any]) -> None:
+        email = client.get("email")
+        if not isinstance(email, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}", email):
+            raise XuiError("XUI client identity is invalid")
         self._login()
         self._request(
-            "panel/api/clients/update",
+            f"panel/api/clients/update/{urllib.parse.quote(email, safe='')}",
             method="POST",
             payload={"client": client, "inboundIds": [inbound_id]},
             csrf=self._csrf,

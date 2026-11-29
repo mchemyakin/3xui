@@ -507,6 +507,7 @@ def test_client_api_methods_use_official_payloads(monkeypatch):
 
     api.add_client(42, client)
     assert api.list_clients() == []
+    api.update_client(42, client)
     api.delete_client("macbook")
 
     assert calls[0] == (
@@ -515,8 +516,15 @@ def test_client_api_methods_use_official_payloads(monkeypatch):
     )
     assert calls[1][0] == "panel/api/clients/list"
     assert calls[2] == (
+        "panel/api/clients/update/macbook", "POST",
+        {"client": client, "inboundIds": [42]}, None, "fake-csrf",
+    )
+    assert calls[3] == (
         "panel/api/clients/del/macbook", "POST", {}, None, "fake-csrf",
     )
+    with pytest.raises(XuiError, match="identity"):
+        api.update_client(42, {})
+    assert len(calls) == 4
 
 
 def test_managed_drift_stops_without_finalizing_or_mutating(tmp_path, fake_generation):

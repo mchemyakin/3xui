@@ -213,7 +213,7 @@ def test_update_client_uses_official_full_object_endpoint(monkeypatch):
     api.update_client(42, client)
 
     assert calls == [(
-        "panel/api/clients/update", "POST",
+        "panel/api/clients/update/fake-device", "POST",
         {"client": client, "inboundIds": [42]}, None, "fake-csrf",
     )]
 

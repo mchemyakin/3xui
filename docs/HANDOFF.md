@@ -16,7 +16,8 @@
 - После path fix group-14 GUI достиг authenticated/Disconnected, но local login-state не сохранился. Добавлен pre-login GUI reconciliation: при видимом Best server state фиксируется без повторной отправки access key или provider request. Production `v1.0.13`: `authenticated=true`, `running=true`, `connected=false`, `proxy=absent`; `client-2` disabled, `client-3` enabled на group-14.
 - Для client-3/group-14 TCP cache был success, но HTTPS через исходный selected node завершился SSL error; после повторной handshake ошибки real probes остановлены. Выполнен только offline-cached selection на лучший DE node с backup/static deploy; интернет после переключения агентом не проверялся.
 - По явному разрешению владельца последовательно проверены 3 DE Sota nodes через group-14 SOCKS + один HTTPS each. Все завершились SSL handshake error; дальше Sota probes остановлены. Это не доказывает блокировку аккаунта. Последний selected — третий cached DE candidate.
-- Custom assignment падал потому что `CUSTOM_XRAY_SERVICE` был в RESTARTABLE, но отсутствовал в STATUS_SERVICES: verify вызывал invalid_request, rollback удалял config и перезапускал sidecar без него. Добавлены status allowlist + web sanitizer + regression test.
+- Custom assignment падал потому что `CUSTOM_XRAY_SERVICE` был в RESTARTABLE, но отсутствовал в STATUS_SERVICES: verify вызывал invalid_request, rollback удалял config и перезапускал sidecar без него. Добавлены status allowlist + web sanitizer + regression test. Production `v1.0.14`: custom-1 назначен в group-16, sidecar active, loopback HTTPS 204.
+- Public broker E2E: временный client-5, raw VLESS render, isolated loopback Xray static test, public group-16 inbound, custom upstream, HTTPS 204. Секретный контент не логировался; временный Xray остановлен и config удалён. Cleanup revoke выявил отдельный HTTP 404: official update endpoint должен быть `panel/api/clients/update/{email}`; исправлено с payload/path tests.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -59,8 +60,8 @@
 
 ## Release
 
-- Version: `v1.0.14`.
-- Commit subject: `Allow custom sidecar deployment verification` + handoff follow-up.
-- Source asset: `3xui-1.0.14-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.15`.
+- Commit subject: `Fix official client update endpoint` + handoff follow-up.
+- Source asset: `3xui-1.0.15-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**
