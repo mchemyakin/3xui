@@ -304,6 +304,19 @@ def test_login_secret_is_private_and_reused_without_second_gui_login(action_env)
     assert identity.read_bytes() == original
 
 
+def test_login_reconciles_existing_gui_authentication_without_resending_key(action_env):
+    run_script("provision.sh", action_env["env"])
+    action_env["gui_state"].write_text("authenticated\n", encoding="utf-8")
+
+    result = run_action(action_env, "login", input_text="")
+
+    assert "login=already_authenticated" in result.stdout
+    log = action_env["docker_log"].read_text(encoding="utf-8")
+    assert "xdotool type" not in log
+    assert "mousemove 640 712" not in log
+    assert (action_env["state"] / "runtime" / "login-state").read_text().strip() == "authenticated"
+
+
 def test_exact_server_and_actual_loopback_port_are_verified(action_env):
     login(action_env)
     wrong = run_action(action_env, "connect", "Germany", expected=1)

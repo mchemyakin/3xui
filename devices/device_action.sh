@@ -287,14 +287,21 @@ login_action() {
         printf 'login=already_authenticated\n'
         return 0
     fi
-    prepare_key
     gui_exec xdotool search --name '^sotavpn$' windowmove 425 0 windowactivate --sync
+    local text
+    text=$(capture_text)
+    if marker_present "$text" "${SOTA_DEVICE_AUTH_TEXT:-Best server}"; then
+        write_state "$LOGIN_STATE" authenticated
+        write_state "$CONNECTION_STATE" false
+        printf 'login=already_authenticated\n'
+        return 0
+    fi
+    prepare_key
     gui_exec xdotool mousemove 640 380 click 1 key ctrl+a
     gui_type_file "$KEY_SOURCE"
     sleep 1
     gui_exec xdotool mousemove 640 712 click 1
     sleep 20
-    local text
     text=$(capture_text)
     if marker_present "$text" "invalid key" || marker_present "$text" "login failed"; then
         fail login_rejected

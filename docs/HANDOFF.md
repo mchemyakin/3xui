@@ -12,7 +12,8 @@
 - После длительного uptime helper сохранял протухшую 3x-ui session: group.create, client.list и broker.client.list возвращали `xui_error`, тогда как fresh XuiApi login работал. Добавлены reset cookie/CSRF, один reauth+retry только для HTTP 401/403 и явных session/login JSON errors; network/5xx/ordinary validation не повторяются. Ручной restart helper временно подтвердил диагноз: оба list methods восстановились.
 - Production `v1.0.10`: broker server/client list и core client list успешны; временная группа создана с empty inbound и provisioned stopped Docker device, затем штатно удалена. Активных групп нет, 116 nodes unassigned; Sota login/connect/probes не выполнялись.
 - `sgermany` = `group-14`, 20 DE nodes. Docker login падал до network: `gui_type_file` передавал host path в `xdotool` внутри container; исправлено на `/home/sota/.device-action/access-key`, fake Docker test проверяет translation и отсутствие host path.
-- Broker revoke теперь работает после удаления primary/all groups: identity check всех remaining occurrences, disable через actual inbound IDs, metadata+tokens при zero occurrences. Disabled clients не показывают активные Keys/Revoke.
+- Broker revoke теперь работает после удаления primary/all groups: identity check всех remaining occurrences, disable через actual inbound IDs, metadata+tokens при zero occurrences. Disabled clients не показывают активные Keys/Revoke. Production revoke orphaned `client-2` выполнен успешно.
+- После path fix group-14 GUI достиг authenticated/Disconnected, но local login-state не сохранился. Добавлен pre-login GUI reconciliation: при видимом Best server state фиксируется без повторной отправки access key или provider request.
 - Для client-3/group-14 TCP cache был success, но HTTPS через исходный selected node завершился SSL error; после повторной handshake ошибки real probes остановлены. Выполнен только offline-cached selection на лучший DE node с backup/static deploy; интернет после переключения агентом не проверялся.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
@@ -49,15 +50,15 @@
 
 ## Проверки
 
-- Helper: **303 passed, 2 skipped** локально.
+- Helper: **304 passed, 2 skipped** локально.
 - Web: **157 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.12`.
-- Commit subject: `Fix Docker login and orphaned broker revocation` + installer follow-up.
-- Source asset: `3xui-1.0.12-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.13`.
+- Commit subject: `Reconcile authenticated Sota Docker GUI` + handoff follow-up.
+- Source asset: `3xui-1.0.13-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**
