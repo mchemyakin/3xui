@@ -69,6 +69,7 @@ def test_pool_clear_requires_unassigned_nodes_and_removes_credentials(helper_set
     helper.handle(request("group.update", {
         "group_id": "group-1", "node_ids": [node_id], "expected_active_id": "generation-1",
     }))
+    pool_nodes = set(helper.pool.node_index())
 
     blocked = helper.handle(request("pool.clear", {
         "confirm": True, "expected_active_id": "generation-1",
@@ -86,6 +87,10 @@ def test_pool_clear_requires_unassigned_nodes_and_removes_credentials(helper_set
     assert cleared["result"]["cleared_nodes"] == 20
     assert helper.pool.active_id() is None
     assert not list(helper.pool.root.glob("*.json"))
+    assert helper.handle(request("group.list"))["ok"] is True
+    assert helper.handle(request("custom.list"))["ok"] is True
+    stored = helper.group_layouts._document()["generations"]["generation-1"]["quarantine"]
+    assert not set(stored).intersection(pool_nodes)
 
 
 def test_import_pool_rejects_require_115_and_duplicate_tags(helper_setup, tmp_path):

@@ -1273,12 +1273,30 @@ class HelperAPI:
         nodes = self.pool.node_index()
         if not nodes:
             return {"deleted": False, "changed": False, "backup_id": None}
+        cleanup = []
         for path in self.generations.generations_root.iterdir():
             if not path.is_dir() or path.is_symlink() or path.name.startswith("."):
                 continue
-            for group in self._layout(path.name):
+            snapshots = self._snapshots(path.name)
+            layout = self._layout(path.name)
+            for group in layout:
                 if set(group["node_ids"]).intersection(nodes):
                     raise HelperError("conflict")
+            quarantine = self.group_layouts.quarantine(path.name, snapshots)
+            cleanup.append((
+                path.name,
+                snapshots,
+                layout,
+                {node_id: state for node_id, state in quarantine.items() if node_id not in nodes},
+            ))
+
+        def finalize() -> None:
+            self.pool.clear()
+            for generation_id, snapshots, layout, quarantine in cleanup:
+                self.group_layouts.save(
+                    generation_id, snapshots, layout, quarantine=quarantine
+                )
+
         backup = self._deploy_candidate(
             render_dynamic_gateway(
                 self._snapshots(expected) if expected else (),
@@ -1286,7 +1304,7 @@ class HelperAPI:
                 extra_nodes=self.custom_upstreams.node_index(),
                 pool_nodes={},
             ),
-            finalize=self.pool.clear,
+            finalize=finalize,
             layout=self._layout(expected) if expected else [],
         )
         return {

@@ -21,6 +21,7 @@
 - Добавлены generation.delete (staged и active с последовательным managed group cleanup), pool.clear с cross-generation assignment guard, export job delete, ZIP download и bulk unassign nodes. Active/pool delete требуют typed confirmation. Текущие production generations/groups агентом не удалялись.
 - Broker web больше не требует panels/server records: ключ создаётся прямо из group. Legacy server state не отображается; server_id optional для совместимости. Rename group остаётся доступен явной кнопкой.
 - Import 422 исправлен: удалён legacy require_115 из pool UI; подпись соответствует Unassigned pool, без staged generation/autogroups.
+- Production cleanup выявил stale pool node IDs в quarantine: group.list/upstream.catalog/custom.list возвращали internal_error после pool delete. Добавлены pruning при чтении и persisted cleanup каждой generation при pool.clear; regression проверяет read methods и stored state.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -63,8 +64,8 @@
 
 ## Release
 
-- Version: `v1.0.17`.
-- Commit subject: `Add complete generation and pool cleanup` + handoff follow-up.
-- Source asset: `3xui-1.0.17-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.18`.
+- Commit subject: `Prune pool quarantine state on cleanup` + handoff follow-up.
+- Source asset: `3xui-1.0.18-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

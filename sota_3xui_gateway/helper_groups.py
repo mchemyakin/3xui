@@ -281,9 +281,10 @@ class GroupLayoutStore:
             })
         generation = self._document()["generations"].get(generation_id, {})
         stored = generation.get("quarantine", {}) if isinstance(generation, dict) else {}
-        validate_quarantine(stored, defaults)
+        validate_quarantine(stored, defaults | {node_id: {} for node_id in stored})
         for node_id, state in stored.items():
-            defaults[node_id] = copy.deepcopy(state)
+            if node_id in defaults:
+                defaults[node_id] = copy.deepcopy(state)
         return defaults
 
     def save(
