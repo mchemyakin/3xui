@@ -25,6 +25,8 @@
 - Первый pool import после удаления всех generations создаёт пустую active generation shell: nodes видны в Unassigned, group.create работает, автогруппы/inbounds не создаются.
 - BackupManager получил selected ZIP export, validated import в новую import-* копию и delete. Import никогда не заменяет live DB/config автоматически; web поддерживает checkbox download, ZIP upload и delete с typed confirmation.
 - Добавлен broker.client.delete: official delete каждого remaining occurrence, metadata/additional/token cleanup, backup/read-back, resume при отсутствующих inbounds. UI имеет отдельное «Удалить ключ» помимо revoke.
+- Production backup roundtrip подтверждён: export существующей копии, import как import-*, удаление только импортированной; исходная копия сохранена. Custom group E2E в этом окружении не запускался до первого pool import (active generation отсутствует).
+- Repo открыт для one-line wget install. Public clean-install workflow дошёл до Caddy image pull и остановился внешней Docker Hub `toomanyrequests` rate limit; XUI/helper/web установка до этого шага прошла, полный clean install не подтверждён. VPN/Sota traffic не выполнялся.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
