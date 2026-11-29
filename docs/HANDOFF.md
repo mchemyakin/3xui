@@ -34,7 +34,7 @@
 - 3x-ui нормализует новый inbound, удаляя пустой `settings.fallbacks`; read-back comparison теперь считает missing optional `null/[]/{}` эквивалентными и на верхнем уровне, и во вложенных документах. Regression воспроизводит ошибку group.create.
 - Catalog address снова использует IP из latency cache с hostname fallback. Добавлен `/api/logout`: invalidates server session, clears cookie + Clear-Site-Data; topbar «Выйти» очищает access keys/CSRF. Caddy Basic Auth браузер может кэшировать отдельно от app session.
 - Production `v1.0.22`: group.create + stopped device provision + delete успешны; Unassigned read-back содержит IP addresses; logout button установлен, services active.
-- Добавлен per-group `inbound.set_sni`: hostname validation, serverNames/dest/target через official update с backup/read-back, clients/keypairs сохраняются. Group DTO/UI содержат SNI, broker render использует его; после изменения нужно обновить внешние ключи.
+- Добавлен per-group `inbound.set_sni`: hostname validation, serverNames/dest/target через official update с backup/read-back, clients/keypairs сохраняются. Group DTO/UI содержат SNI, broker render использует его; после изменения нужно обновить внешние ключи. Production `v1.0.23`: временная группа, SNI=example.com, rendered key содержит тот же SNI, client/group удалены.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
