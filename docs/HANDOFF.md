@@ -30,7 +30,7 @@
 - `group.create` при отсутствии generations создаёт synthetic `pool-empty` без Sota snapshots; Custom-only create/assignment/sidecar regression проходит. Empty snapshot normalization/layout/render поддержаны без подмены upstream.
 - Pool Unassigned теперь показывает unique node tag вместо одинакового названия страны; `country_display_name` сохраняется отдельно и для старых pools.
 - Production `v1.0.20`: временная Custom group создана без Sota import, custom node назначен, broker client без server record создан и permanent deleted, group удалена. Read-back Unassigned labels подтверждают unique node tags; все services active.
-- 3x-ui restart со stale cookie вызывал `securecookie: the value is not valid` и одновременный сбой broker.client.list/client.list. Добавлен `cookie` как auth-expired marker: reset cookies/CSRF + один reauth+retry; regression воспроизводит точный production response.
+- 3x-ui restart со stale cookie вызывал `securecookie: the value is not valid` и одновременный сбой broker.client.list/client.list. Добавлен `cookie` как auth-expired marker: reset cookies/CSRF + один reauth+retry; regression воспроизводит точный production response. Production `v1.0.21`: broker.client.list, client.list и group.list снова ok.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
