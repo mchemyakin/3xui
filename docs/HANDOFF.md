@@ -33,6 +33,7 @@
 - 3x-ui restart со stale cookie вызывал `securecookie: the value is not valid` и одновременный сбой broker.client.list/client.list. Добавлен `cookie` как auth-expired marker: reset cookies/CSRF + один reauth+retry; regression воспроизводит точный production response. Production `v1.0.21`: broker.client.list, client.list и group.list снова ok.
 - 3x-ui нормализует новый inbound, удаляя пустой `settings.fallbacks`; read-back comparison теперь считает missing optional `null/[]/{}` эквивалентными и на верхнем уровне, и во вложенных документах. Regression воспроизводит ошибку group.create.
 - Catalog address снова использует IP из latency cache с hostname fallback. Добавлен `/api/logout`: invalidates server session, clears cookie + Clear-Site-Data; topbar «Выйти» очищает access keys/CSRF. Caddy Basic Auth браузер может кэшировать отдельно от app session.
+- Production `v1.0.22`: group.create + stopped device provision + delete успешны; Unassigned read-back содержит IP addresses; logout button установлен, services active.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
