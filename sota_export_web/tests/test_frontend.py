@@ -143,6 +143,50 @@ def test_groups_unified_catalog_export_and_generations():
     assert 'api("/api/scans"' in export
 
 
+def test_group_tabs_one_per_row_single_panel_selection_and_keyboard_access():
+    tabs = JS[JS.index("function renderGroupTabs"):JS.index("function renderReadOnlyGeneration")]
+    assert "selectedGroupId: null" in JS
+    assert "groups.some((group) => group.group_id === state.selectedGroupId)" in tabs
+    assert "state.selectedGroupId = groups[0]?.group_id || null" in tabs
+    assert 'role: "tablist"' in tabs
+    assert '"aria-orientation": "vertical"' in tabs
+    assert 'role: "tab"' in tabs
+    assert '"aria-selected": String(selected)' in tabs
+    assert '"aria-controls": `group-panel-${suffix}`' in tabs
+    assert 'panel.setAttribute("role", "tabpanel")' in tabs
+    assert 'panel.setAttribute("aria-labelledby", `group-tab-${suffix}`)' in tabs
+    assert "panelRegion.replaceChildren(panel)" in tabs
+    assert "state.selectedGroupId = groupId" in tabs
+    assert "tab.tabIndex = selected ? 0 : -1" in tabs
+    for key in ("ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"):
+        assert f'event.key === "{key}"' in tabs
+    assert "event.preventDefault()" in tabs
+    assert "selectGroup(groups[next].group_id, true)" in tabs
+    assert "localStorage" not in JS
+    assert "sessionStorage" not in JS
+    assert re.search(r"\.group-tabs\s*\{\s*display:grid;\s*grid-template-columns:minmax\(0,1fr\);", CSS)
+    assert ".group-tab[aria-selected=\"true\"]" in CSS
+    active = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    assert 'renderGroupTabs(groups, renderGroupPanel, "Upstream-группы")' in active
+    assert "group-grid" not in JS
+    read_only = JS[JS.index("function renderReadOnlyGeneration"):JS.index("function poolLatencyMatches")]
+    assert 'renderGroupTabs(groups, (group) =>' in read_only
+
+
+def test_group_delete_is_available_for_static_and_dynamic_groups():
+    active = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    panel = active[active.index("const renderGroupPanel"):active.index("if (groups.length)")]
+    assert 'const remove = makeButton("Удалить группу"' in panel
+    assert 'remove.addEventListener("click", () => deleteGroup(group, remove))' in panel
+    assert 'dom("div", { className: "button-group" }, edit, remove)' in panel
+    assert "groupNumber" not in panel
+    delete = JS[JS.index("async function deleteGroup"):JS.index("function autoToggle")]
+    assert 'method: "DELETE"' in delete
+    assert "groupNumber" not in delete
+    assert "group-1..group-5" not in delete
+    assert "Статические группы" not in JS
+
+
 def test_groups_create_edit_assignment_auto_and_mixed_nodes():
     assert "function openCreateGroupDialog" in JS
     assert "function openEditGroupDialog" in JS
@@ -455,18 +499,26 @@ def test_accessibility_responsive_and_pending_basics():
     assert re.search(r"grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\)", CSS)
 
 
-def test_broker_servers_page_loads_all_dto_and_creates_external_server():
+def test_broker_servers_page_loads_panels_clients_and_keys_without_tokens_or_exports():
     page = JS[JS.index("async function renderServers"):JS.index("const routeRenderers")]
     assert 'api("/api/admin/broker/servers")' in page
     assert 'api("/api/admin/broker/clients")' in page
-    assert 'api("/api/admin/broker/tokens")' in page
     assert 'api("/api/admin/groups")' in page
     assert "renderBrokerClients(clientList, groups)" in page
-    assert "renderBrokerTokens(clientList, tokenList)" in page
+    assert "renderBrokerTokens" not in JS
+    assert 'sectionHeading("Панели"' in page
+    assert 'sectionHeading("Broker clients"' in page
+    assert "Tokens и HTTPS exports" not in JS
+    assert "HTTPS exports" not in JS
+    assert "/api/admin/broker/tokens" not in JS
+    assert "/api/broker/exports/" not in JS
     create = JS[JS.index("function openCreateBrokerServer"):JS.index("function openCreateBrokerClient")]
     assert 'api("/api/admin/broker/servers", { method: "POST", body: { display_name: displayName } })' in create
     assert "openCreateBrokerServer" in JS
     assert "server.display_name" in page
+    clients = JS[JS.index("function renderBrokerClients"):JS.index("async function renderServers")]
+    assert "toggleBrokerKeys" in clients
+    assert "Ключи VLESS" in clients
 
 
 def test_broker_client_create_update_attach_detach_and_typed_revoke():
@@ -486,7 +538,7 @@ def test_broker_client_create_update_attach_detach_and_typed_revoke():
     assert "group_ids: groupIds" in attachments
     assert 'run("DELETE", detach)' in attachments
     assert "attachments" in attachments
-    revoke = JS[JS.index("async function revokeBrokerClient"):JS.index("function brokerExportLinks")]
+    revoke = JS[JS.index("async function revokeBrokerClient"):JS.index("async function toggleBrokerKeys")]
     assert "typedConfirmation: client.display_name || client.client_id" in revoke
     assert "confirm: true" in revoke
     assert 'method: "POST", body: { confirm: true }' in revoke
@@ -494,62 +546,49 @@ def test_broker_client_create_update_attach_detach_and_typed_revoke():
         assert forbidden not in JS
 
 
-def test_broker_token_scope_create_rotate_and_revoke_payloads():
-    create = JS[JS.index("function openCreateBrokerToken"):JS.index("async function rotateBrokerToken")]
-    assert "client_id: clientSelect.value" in create
-    assert "group_ids: groupIds" in create
-    assert "formats" in create
-    assert "expires_at: expiresAt" in create
-    assert 'api("/api/admin/broker/tokens", { method: "POST", body: { client_id: clientSelect.value, group_ids: groupIds, formats, expires_at: expiresAt } })' in create
-    rotate = JS[JS.index("async function rotateBrokerToken"):JS.index("async function revokeBrokerToken")]
-    assert "expires_at: expiresAt" in rotate
-    assert '/rotate`' in rotate
-    revoke = JS[JS.index("async function revokeBrokerToken"):JS.index("function renderBrokerClients")]
-    assert "showConfirm" in revoke
-    assert 'method: "POST", body: {}' in revoke
-    assert "token.export_id" in revoke
+def test_broker_token_create_list_rotate_revoke_and_export_ui_are_absent():
+    for removed in (
+        "openCreateBrokerToken",
+        "renderBrokerTokens",
+        "rotateBrokerToken",
+        "revokeBrokerToken",
+        "brokerExportLinks",
+        "showBrokerRawToken",
+        "copyBrokerRawToken",
+        "clearBrokerRawToken",
+        "brokerRawToken",
+        "brokerRawTokenExport",
+        "broker-token-",
+        "broker-raw-token",
+        "/api/admin/broker/tokens",
+        "/api/broker/exports/",
+        "Authorization: Bearer",
+        "Создать token",
+        "Rotate token",
+        "Revoke token",
+    ):
+        assert removed not in JS
+    assert "Tokens" not in JS
+    assert "HTTPS exports" not in JS
 
 
-def test_broker_one_time_raw_token_cleanup_and_memory_only_copy():
-    assert "function clearBrokerRawToken()" in JS
-    assert "state.brokerRawToken = null" in JS
-    assert "state.brokerRawTokenExport = null" in JS
-    assert 'document.querySelector("#broker-raw-token")' in JS
-    assert "dialog.addEventListener(\"close\", clearBrokerRawToken, { once: true })" in JS
-    assert "clearBrokerRawToken();\n  clearDeviceAccessKeys();\n  const meta = routeMeta[route];" in JS
-    assert "window.addEventListener(\"pagehide\", () => {\n  stopExportPolling();\n  clearBrokerRawToken();" in JS
-    assert "state.brokerRawToken = result.token" in JS
-    assert "state.brokerRawTokenExport = result.export_id" in JS
-    assert "await renderRoute();\n        showBrokerRawToken(result);" in JS
-    assert "navigator.clipboard.writeText(raw)" in JS
+def test_broker_vless_keys_copy_remains_available_without_browser_storage():
+    source = JS[JS.index("async function toggleBrokerKeys"):JS.index("function renderBrokerClients")]
+    assert '/render`' in source
+    assert "navigator.clipboard.writeText(text)" in source
+    assert "VLESS ключи скопированы" in source
     assert JS.count("navigator.clipboard") >= 2
     assert "localStorage" not in JS
     assert "sessionStorage" not in JS
     assert "console." not in JS
 
 
-def test_broker_export_https_links_formats_and_bearer_without_secret_examples():
-    source = JS[JS.index("function brokerExportLinks"):JS.index("async function copyBrokerRawToken")]
-    assert 'publicFormats.push("raw", "vless.txt")' in source
-    assert 'publicFormats.push("xray.json")' in source
-    assert 'publicFormats.push("sing-box.json")' in source
-    assert '`/api/broker/exports/${encodeURIComponent(exportId)}/${format}`' in source
-    assert 'url.protocol = "https:"' in source
-    assert "new URL(" in source
-    assert 'rel: "noopener noreferrer"' in source
-    assert "Authorization: Bearer <raw-token>" in JS
-    assert "Не добавляйте token в URL" in JS
-    assert "?token=" not in source
-    assert "access_token" not in source
-    assert "result.token" not in source
-
-
 def test_broker_responsive_cards_and_no_ordinary_subscription_clients():
     assert ".broker-grid" in CSS
     assert ".broker-form-grid" in CSS
     assert ".checkbox-grid" in CSS
-    assert ".raw-token" in CSS
-    assert ".export-link" in CSS
+    assert ".raw-token" not in CSS
+    assert ".export-link" not in CSS
     assert ".broker-grid,.broker-form-grid,.checkbox-grid,.device-form" in CSS
     assert "не являются обычными клиентами 3x-ui" in JS
     assert "renderSubscriptions" not in JS

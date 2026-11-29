@@ -138,6 +138,78 @@ def test_group_create_skips_existing_public_port_and_rolls_back_failed_xray(help
     assert len(backups.created) == 2
 
 
+def test_static_group_delete_returns_nodes_and_preserves_other_inbounds(helper_setup):
+    helper, deployment, backups, api, *_ = helper_setup
+    layout = helper._layout("generation-1")
+    group = next(item for item in layout if item["group_id"] == "group-2")
+    inbound = next(item for item in api.inbounds if item["remark"] == "group-2")
+    other_inbounds = [
+        copy.deepcopy(item) for item in api.inbounds if item["id"] != inbound["id"]
+    ]
+
+    deleted = helper.handle(request("group.delete", {
+        "group_id": "group-2",
+        "expected_active_id": "generation-1",
+        "confirm": True,
+    }))
+
+    assert deleted["ok"] is True, deleted
+    assert deleted["result"]["group_id"] == "group-2"
+    assert deleted["result"]["unassigned_node_ids"] == sorted(group["node_ids"])
+    assert deleted["result"]["changed"] is True
+    assert deleted["result"]["device"] is None
+    assert inbound["id"] in api.delete_calls
+    assert not any(item["remark"] == "group-2" for item in api.inbounds)
+    assert [
+        item for item in api.inbounds if item["id"] != inbound["id"]
+    ] == other_inbounds
+    assert not any(
+        item["group_id"] == "group-2" for item in helper._layout("generation-1")
+    )
+    assert not any(
+        item.get("tag") == "sota-group-2-xray"
+        for item in api.xray_template["outbounds"]
+    )
+    assert not any(
+        item.get("outboundTag") == "sota-group-2-xray"
+        for item in api.xray_template["routing"]["rules"]
+    )
+    assert deployment.restarts == [SING_BOX_SERVICE]
+    assert len(backups.created) == 1
+
+
+def test_static_group_delete_failure_restores_exact_inbound_without_layout_reality(helper_setup):
+    helper, deployment, backups, api, *_ = helper_setup
+    original_layout = copy.deepcopy(helper._layout("generation-1"))
+    original_inbounds = copy.deepcopy(api.inbounds)
+    original_inbound = next(item for item in original_inbounds if item["remark"] == "group-5")
+    original_template = copy.deepcopy(api.xray_template)
+    original_sing_box = deployment.read_sing_box()
+    additions = len(api.add_calls)
+    deployment.fail_verifies = 1
+
+    failed = helper.handle(request("group.delete", {
+        "group_id": "group-5",
+        "expected_active_id": "generation-1",
+        "confirm": True,
+    }))
+
+    assert failed["ok"] is False
+    assert failed["error"]["code"] == "xui_error"
+    assert original_inbound["id"] in api.delete_calls
+    assert len(api.add_calls) == additions + 1
+    restore = api.add_calls[-1]
+    assert "id" not in restore and "tag" not in restore
+    assert restore["settings"] == original_inbound["settings"]
+    assert restore["streamSettings"] == original_inbound["streamSettings"]
+    assert json.loads(restore["settings"])["clients"]
+    assert api.inbounds == original_inbounds
+    assert api.xray_template == original_template
+    assert deployment.read_sing_box() == original_sing_box
+    assert helper._layout("generation-1") == original_layout
+    assert len(backups.created) == 1
+
+
 def test_arbitrary_reassignment_no_duplicates_unassigned_and_edit_stability(helper_setup):
     helper, deployment, backups, api, override_path, poland_config = helper_setup
     nodes = helper._snapshots("generation-1")

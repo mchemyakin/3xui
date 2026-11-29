@@ -151,7 +151,7 @@ def test_deploy_socket_and_service_are_hardened_without_timers():
     assert "ProtectSystem=strict" in service_unit
     assert "PrivateTmp=yes" in service_unit
     assert "ExecStartPre=/bin/chown root:control /run/sota-3xui-helper" in service_unit
-    assert "ReadWritePaths=/var/lib/sota-3xui-gateway /etc/sota-sing-box /etc/sota-xray-custom /etc/sota-xray-latency /run/sota-3xui-helper" in service_unit
+    assert "ReadWritePaths=/var/lib/sota-3xui-gateway /var/lib/sota-devices /etc/sota-sing-box /etc/sota-xray-custom /etc/sota-xray-latency /run/sota-3xui-helper" in service_unit
     assert not list((ROOT / "deploy").glob("*.timer"))
 
 

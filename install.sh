@@ -9,7 +9,7 @@ XUI_VERSION="3.11.0"
 XUI_ARCHIVE_SHA256="0ddfa4702f595442e2962acd81addc768fdacaa4ff2672c971a0463dae744916"
 SING_BOX_VERSION="1.12.12"
 SING_BOX_ARCHIVE_SHA256="7c103cb2f9a7dc54cb82962043596718ed27989a478d6405f0939a9b775f889f"
-PACKAGE_TAG="v1.0.7"
+PACKAGE_TAG="v1.0.8"
 PACKAGE_REPOSITORY="mchemyakin/3xui"
 ADMIN_PORT="${XUI_ADMIN_PORT:-18443}"
 SUBSCRIPTION_PORT="${XUI_SUBSCRIPTION_PORT:-18444}"
@@ -456,7 +456,7 @@ if ! id sotaexport >/dev/null 2>&1; then
     useradd --system --gid sotaexport --no-create-home --shell /usr/sbin/nologin sotaexport
 fi
 usermod -a -G control sotaexport
-install -d -o root -g root -m 700 /var/lib/sota-3xui-gateway
+install -d -o root -g root -m 700 /var/lib/sota-3xui-gateway /var/lib/sota-devices
 install -d -o sotagateway -g sotagateway -m 700 /var/lib/sota-sing-box /var/lib/sota-xray-custom
 install -d -o root -g sotagateway -m 750 /etc/sota-sing-box /etc/sota-xray-custom
 install -d -o root -g root -m 755 /opt/sota-sing-box /opt/sota-xray-custom

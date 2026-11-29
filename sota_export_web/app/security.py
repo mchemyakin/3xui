@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-SESSION_COOKIE = "__Host-sota_export_session"
+SESSION_COOKIE = "sota_export_session"
 PROXY_HEADER = "X-Sota-Proxy-Token"
 CSRF_HEADER = "X-CSRF-Token"
 SESSION_TTL = 3600

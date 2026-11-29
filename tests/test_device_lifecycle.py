@@ -236,13 +236,6 @@ def test_group_delete_removes_inbound_xray_layout_and_device(helper_setup):
         for rule in config_before["routing"]["rules"]
     )
 
-    forbidden = helper.handle(request("group.delete", {
-        "group_id": "group-2",
-        "expected_active_id": "generation-1",
-        "confirm": True,
-    }))
-    assert forbidden["error"]["code"] == "invalid_request"
-
     deleted = helper.handle(request("group.delete", {
         "group_id": "group-6",
         "expected_active_id": "generation-1",

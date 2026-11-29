@@ -1829,8 +1829,6 @@ class HelperAPI:
         group_id = _string(params["group_id"], maximum=32)
         if not re.fullmatch(r"group-[1-9][0-9]*", group_id):
             raise HelperError("invalid_request")
-        if group_id in {group.group_id for group in GROUPS}:
-            raise HelperError("invalid_request")
         expected = self._assert_active(params["expected_active_id"])
         snapshots = self._snapshots(expected)
         nodes = self._nodes(expected)
@@ -1880,8 +1878,8 @@ class HelperAPI:
                 inbound_id = matches[0].get("id")
                 if isinstance(inbound_id, bool) or not isinstance(inbound_id, int):
                     raise HelperError("xui_error")
+                deleted_inbound = copy.deepcopy(matches[0])
                 self._api().delete_inbound(inbound_id)
-                deleted_inbound = matches[0]
                 remaining = [
                     inbound for inbound in self._api().list_inbounds()
                     if managed_group_for_remark(inbound.get("remark")) == group_id
@@ -1903,15 +1901,30 @@ class HelperAPI:
             try:
                 if template_updated:
                     self._api().update_xray_template(original_config, test_url)
-                if deleted_inbound is not None and group.get("reality") is not None:
-                    desired = empty_managed_inbound(
-                        group_id,
-                        group["public_port"],
-                        private_key=group["reality"]["private_key"],
-                        public_key=group["reality"]["public_key"],
-                        short_id=group["reality"]["short_id"],
-                    )
-                    self._api().add_inbound(desired)
+                if deleted_inbound is not None:
+                    restored = [
+                        inbound for inbound in self._api().list_inbounds()
+                        if managed_group_for_remark(inbound.get("remark")) == group_id
+                    ]
+                    if not restored:
+                        desired = {
+                            key: copy.deepcopy(value)
+                            for key, value in deleted_inbound.items()
+                            if key not in {"id", "tag"}
+                        }
+                        self._api().add_inbound(desired)
+                        restored = [
+                            inbound for inbound in self._api().list_inbounds()
+                            if managed_group_for_remark(inbound.get("remark")) == group_id
+                        ]
+                    expected_inbound = {
+                        key: value for key, value in deleted_inbound.items()
+                        if key not in {"id", "tag"}
+                    }
+                    if len(restored) != 1 or not _inbound_matches(
+                        expected_inbound, restored[0]
+                    ):
+                        raise HelperError("xui_error")
             except Exception:
                 pass
             raise HelperError("xui_error") from None
