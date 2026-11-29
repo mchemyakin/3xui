@@ -227,6 +227,11 @@ class XuiApi:
         self._csrf: str | None = None
         self._logged_in = False
 
+    def _reset_auth(self) -> None:
+        self._logged_in = False
+        self._csrf = None
+        self._cookies.clear()
+
     def _request(
         self,
         path: str,
@@ -235,6 +240,7 @@ class XuiApi:
         payload: Mapping[str, Any] | None = None,
         form: Mapping[str, str] | None = None,
         csrf: str | None = None,
+        _reauthenticate: bool = True,
     ) -> dict[str, Any]:
         if payload is not None and form is not None:
             raise ValueError("JSON payload and form payload are mutually exclusive")
@@ -259,6 +265,19 @@ class XuiApi:
             with self._opener.open(request, timeout=self._timeout) as response:
                 body = response.read(_MAX_API_RESPONSE + 1)
         except urllib.error.HTTPError as exc:
+            if exc.code in {401, 403}:
+                if self._logged_in and _reauthenticate:
+                    self._reset_auth()
+                    self._login()
+                    return self._request(
+                        path,
+                        method=method,
+                        payload=payload,
+                        form=form,
+                        csrf=self._csrf if csrf else None,
+                        _reauthenticate=False,
+                    )
+                self._reset_auth()
             raise XuiApiError(f"XUI API request failed with HTTP {exc.code}") from None
         except (urllib.error.URLError, OSError):
             raise XuiApiError("XUI API request failed") from None
@@ -268,7 +287,27 @@ class XuiApi:
             document = json.loads(body)
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise XuiApiError("XUI API returned invalid JSON") from None
-        if not isinstance(document, dict) or document.get("success") is not True:
+        if not isinstance(document, dict):
+            raise XuiApiError("XUI API returned an unsuccessful response")
+        if document.get("success") is not True:
+            message = document.get("msg")
+            auth_expired = isinstance(message, str) and any(
+                marker in message.casefold()
+                for marker in ("login", "session", "unauthorized", "forbidden", "csrf")
+            )
+            if auth_expired and self._logged_in:
+                if _reauthenticate:
+                    self._reset_auth()
+                    self._login()
+                    return self._request(
+                        path,
+                        method=method,
+                        payload=payload,
+                        form=form,
+                        csrf=self._csrf if csrf else None,
+                        _reauthenticate=False,
+                    )
+                self._reset_auth()
             raise XuiApiError("XUI API returned an unsuccessful response")
         return document
 

@@ -76,7 +76,7 @@ def test_clean_install_order_is_official_then_helper_then_admin():
 
 
 def test_future_release_and_source_archive_contain_control_and_helper():
-    assert 'PACKAGE_TAG="v1.0.9"' in INSTALLER
+    assert 'PACKAGE_TAG="v1.0.10"' in INSTALLER
     for required in (
         "sota_export_web/deploy/install_public.sh",
         "sota_export_web/app/main.py",

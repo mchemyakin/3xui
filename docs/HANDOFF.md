@@ -9,6 +9,7 @@
 - Real create/provision проверены на временной группе без Sota login/connect; группа затем штатно удалена. Legacy `group-1..5` и незавершённые `group-8..10` удалены по явному запросу владельца; активных групп нет, 116 nodes возвращены в unassigned pool.
 - Исправлен helper `ReadWritePaths` для `/var/lib/sota-devices`. При серии удалений выявлен systemd start-limit у sing-box; конфиг прошёл static check, служба восстановлена, `StartLimitIntervalSec=0` добавлен при сохранении `Restart=no`.
 - Остановленное state/device `group-6` сохранено, но к активной группе не привязано; отдельно не удалялось.
+- После длительного uptime helper сохранял протухшую 3x-ui session: group.create, client.list и broker.client.list возвращали `xui_error`, тогда как fresh XuiApi login работал. Добавлены reset cookie/CSRF, один reauth+retry только для HTTP 401/403 и явных session/login JSON errors; network/5xx/ordinary validation не повторяются. Ручной restart helper временно подтвердил диагноз: оба list methods восстановились.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -51,8 +52,8 @@
 
 ## Release
 
-- Version: `v1.0.9`.
-- Commit subject: `Fix group management workflow` + final sing-box unit/handoff follow-up.
-- Source asset: `3xui-1.0.9-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.10`.
+- Commit subject: `Restore expired 3x-ui sessions` + handoff follow-up.
+- Source asset: `3xui-1.0.10-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

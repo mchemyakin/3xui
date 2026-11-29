@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import sqlite3
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -388,6 +389,107 @@ def test_additional_client_create_and_noop_preserves_existing_state(tmp_path, fa
     assert "macbook" in repr(state)
     assert state.client_uuid not in repr(state)
     assert state.sub_id not in repr(state)
+
+
+@pytest.mark.parametrize("expired_kind", ["http401", "http403", "json-session"])
+def test_api_reauthenticates_expired_session_and_refreshes_csrf(expired_kind):
+    api = XuiApi(fake_connection())
+    api._logged_in = True
+    api._csrf = "stale-csrf"
+    calls = []
+
+    class Response:
+        def __init__(self, document):
+            self.document = json.dumps(document).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return self.document
+
+    class Opener:
+        def open(self, request, timeout):
+            path = request.full_url.removeprefix(api._connection.panel_url)
+            calls.append((path, request))
+            panel_calls = [item for item in calls if item[0] == "panel/api/inbounds/list"]
+            if path == "panel/api/inbounds/list" and len(panel_calls) == 1:
+                if expired_kind.startswith("http"):
+                    raise urllib.error.HTTPError(
+                        request.full_url, int(expired_kind[-3:]), "expired", None, None
+                    )
+                return Response({"success": False, "msg": "Session expired"})
+            if path == "panel/api/inbounds/list":
+                return Response({"success": True, "obj": []})
+            if path == "csrf-token":
+                login_count = sum(item[0] == "login" for item in calls)
+                return Response({"success": True, "obj": f"fresh-csrf-{login_count + 1}"})
+            if path == "login":
+                return Response({"success": True})
+            raise AssertionError(path)
+
+    api._opener = Opener()
+
+    assert api._request("panel/api/inbounds/list", csrf=api._csrf)["success"] is True
+    assert [path for path, _ in calls] == [
+        "panel/api/inbounds/list", "csrf-token", "login", "csrf-token",
+        "panel/api/inbounds/list",
+    ]
+    assert calls[-1][1].get_header("X-csrf-token") == "fresh-csrf-2"
+    assert api._logged_in is True
+
+
+def test_api_does_not_reauthenticate_ordinary_api_validation_errors():
+    api = XuiApi(fake_connection())
+    api._logged_in = True
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return b'{"success":false,"msg":"Port already used"}'
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            return Response()
+
+    api._opener = Opener()
+
+    with pytest.raises(XuiError, match="unsuccessful"):
+        api.add_inbound({"remark": "fake", "port": 18506})
+    assert len(calls) == 1
+    assert api._logged_in is True
+
+
+@pytest.mark.parametrize("failure", ["http500", "network"])
+def test_api_does_not_retry_network_or_server_failures(failure):
+    api = XuiApi(fake_connection())
+    api._logged_in = True
+    api._csrf = "existing-csrf"
+    calls = []
+
+    class Opener:
+        def open(self, request, timeout):
+            calls.append(request.full_url)
+            if failure == "http500":
+                raise urllib.error.HTTPError(request.full_url, 500, "failed", None, None)
+            raise OSError("offline")
+
+    api._opener = Opener()
+
+    with pytest.raises(XuiError):
+        api.list_inbounds()
+    assert len(calls) == 1
+    assert api._logged_in is True
 
 
 def test_client_api_methods_use_official_payloads(monkeypatch):
