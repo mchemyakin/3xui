@@ -295,7 +295,10 @@ class XuiApi:
                 marker in message.casefold()
                 for marker in ("login", "session", "unauthorized", "forbidden", "csrf", "cookie")
             )
-            if auth_expired and self._logged_in:
+            read_only_preflight = path in {
+                "panel/api/inbounds/list", "panel/api/clients/list", "panel/api/xray/"
+            }
+            if (auth_expired or read_only_preflight) and self._logged_in:
                 if _reauthenticate:
                     self._reset_auth()
                     self._login()

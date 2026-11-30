@@ -130,6 +130,36 @@ def test_first_pool_import_creates_empty_active_shell_and_allows_group_create(he
     assert created["result"]["group"]["node_ids"] == []
 
 
+def test_sequential_country_assignments_ignore_stale_custom_listeners(helper_setup, tmp_path):
+    helper, _, _, api, *_ = helper_setup
+    export = tmp_path / "pool-export"
+    write_sotaexport(export, make_snapshots(revision="pool-r1"))
+    imported = helper.handle(request("generation.import_pool", {
+        "connection_list": json.loads((export / "connection-list.json").read_text()),
+        "sing_box_outbounds": json.loads((export / "sing-box-outbounds.json").read_text()),
+        "pool_id": "pool-main",
+    }))
+    assert imported["ok"] is True
+    helper.custom_upstreams.save_listeners({"group-99": 12299})
+    api.template_update_calls = []
+    nodes = helper.pool.node_index()
+
+    first = helper.handle(request("group.update", {
+        "group_id": "group-1",
+        "node_ids": [node_id for node_id, node in nodes.items() if node["country_id"] == "FI"],
+        "expected_active_id": "generation-1",
+    }))
+    second = helper.handle(request("group.update", {
+        "group_id": "group-2",
+        "node_ids": [node_id for node_id, node in nodes.items() if node["country_id"] == "SE"],
+        "expected_active_id": "generation-1",
+    }))
+
+    assert first["ok"] is True, first
+    assert second["ok"] is True, second
+    assert api.template_update_calls == []
+
+
 def test_import_pool_rejects_require_115_and_duplicate_tags(helper_setup, tmp_path):
     helper = helper_setup[0]
     export = tmp_path / "pool-export"

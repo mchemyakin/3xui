@@ -1463,7 +1463,11 @@ class HelperAPI:
             for group in layout
             if group["selected_node_id"] in custom
         }
-        existing_listeners = self.custom_upstreams.listeners()
+        existing_listeners = {
+            group_id: port
+            for group_id, port in self.custom_upstreams.listeners().items()
+            if group_id in {group["group_id"] for group in layout}
+        }
         if not selected and not existing_listeners:
             return None
         reserved = {group["port"] for group in layout}

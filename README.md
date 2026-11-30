@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer, the root helper and si
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.23` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.24` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.23/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.24/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.23` source archive, including `sota_export_web`, before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.24` source archive, including `sota_export_web`, before installing it.
 2. Downloads official 3x-ui `v3.11.0`, verifies its pinned SHA-256 digest, installs the native `/usr/local/x-ui` layout, and completes its HTTPS/API health checks first.
 3. Generates persistent random admin credentials and random panel/subscription paths only on a fresh install. The certificate contains the server IPv4 SAN.
 4. Uses admin TCP `18443`, subscription TCP `18444`, and reserves TCP `38443` for a future AUTO inbound without creating that inbound.
@@ -251,7 +251,7 @@ Latency proxy settings accept only `vless://` TCP/xHTTP/gRPC REALITY links and `
 
 Custom and Sota nodes can share a dynamic group, subject to the same unique-membership, latency, quarantine, and auto rules. They do not affect Sota generation counts or `require_115`, and custom membership survives generation import by stable node ID. Custom and pool hosts join the same direct/VLESS latency scheduler. Import creates no 3x-ui inbound: use `group.create` for an empty managed inbound, then assign nodes with `group.update`.
 
-Selected custom nodes use the hardened `sota-xray-custom` sidecar instead of sing-box VLESS conversion. Each group receives a stable loopback listener from `12201`; a sidecar config contains only selected custom outbounds and loopback SOCKS listeners. TCP, xHTTP, and gRPC REALITY settings are rendered into Xray. The managed group outbound in the official Xray template switches between the custom listener and its original sing-box port, preserving other groups, clients, UUIDs, and subscription IDs. The coordinator statically tests sing-box, full template, and sidecar candidates, backs up all three configs, installs the sidecar, hot-applies the official template, restarts only whitelisted services, and restores all configs/state on failure. No URLTest, Observatory, or additional health checks are created. The custom sidecar config is root:sotagateway mode `640`, and its service uses `Restart=no`.
+Selected custom nodes use the hardened `sota-xray-custom` sidecar instead of sing-box VLESS conversion. Each group receives a stable loopback listener from `12201`; a sidecar config contains only selected custom outbounds and loopback SOCKS listeners. TCP, xHTTP, and gRPC REALITY settings are rendered into Xray. The managed group outbound in the official Xray template switches between the custom listener and its original sing-box port, preserving other groups, clients, UUIDs, and subscription IDs. The coordinator statically tests sing-box, full template, and sidecar candidates, backs up all three configs, installs the sidecar, hot-applies the official template, restarts only whitelisted services, and restores all configs/state on failure. No URLTest, Observatory, or additional health checks are created. The custom sidecar config is root:sotagateway mode `640`, and its service uses `Restart=no`. Listeners belonging to groups outside the active layout are ignored, so Sota-only assignment does not depend on stale custom listeners or unnecessary Xray-template calls. Read-only 3x-ui preflight requests may reauthenticate once on an unsuccessful cached-session response; ordinary mutation validation errors are not retried.
 
 ## External config broker
 
@@ -306,7 +306,7 @@ systemctl daemon-reload
 systemctl reset-failed x-ui
 ```
 
-These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.23 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
+These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.24 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
 
 ## Five-device Docker fleet (group-1 through group-5)
 
@@ -399,4 +399,4 @@ Not covered by CI: a public browser's trust flow, real upstream VPN connectivity
 
 ## Release packaging
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.23 version default is preparation only and does not itself create a tag or release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.24 version default is preparation only and does not itself create a tag or release.
