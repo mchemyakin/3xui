@@ -86,6 +86,29 @@ class FakeDeviceRunner:
         raise AssertionError(action)
 
 
+def test_login_starts_created_device_without_auto_connect(helper_setup):
+    helper, _, _, _, *_ = helper_setup
+    runner = FakeDeviceRunner()
+    helper.device_lifecycle.runner = runner
+    helper.device_lifecycle.state_root = helper.state_root / "device-state"
+    created = helper.handle(request("group.create", {
+        "display_name": "Custom EU", "create_device": True, "country_id": "DE",
+    }))
+    assert created["ok"] is True
+    assert runner.running is False
+    runner.calls.clear()
+
+    logged_in = helper.handle(request("device.login", {"group_id": "group-6"}))
+
+    assert logged_in["ok"] is True, logged_in
+    assert logged_in["result"]["device"]["running"] is True
+    assert logged_in["result"]["device"]["authenticated"] is True
+    assert logged_in["result"]["device"]["connected"] is False
+    actions = [call[0][1] for call in runner.calls if len(call[0]) > 1]
+    assert actions == ["status", "start", "login", "status"]
+    assert not any(action == "connect" for action in actions)
+
+
 def test_dynamic_provision_start_login_connect_bind_and_check(helper_setup):
     helper, deployment, backups, api, *_ = helper_setup
     runner = FakeDeviceRunner()

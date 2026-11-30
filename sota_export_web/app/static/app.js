@@ -1211,7 +1211,7 @@ function renderDevicePanel(group, generation, device) {
   const idleSave = makeButton("Сохранить auto-stop", { icon: "check", variant: "secondary", small: true });
   idleSave.addEventListener("click", () => saveDeviceIdle(group, idleEnabled, idleMinutes, idleSave));
   return dom("section", { className: "device-panel", attrs: { "aria-label": `Sota device ${group.group_id}` } },
-    dom("div", { className: "card-heading" }, dom("div", {}, dom("h3", { text: "Sota device" }), dom("p", { text: "Start только контейнер; HWID активируется после login+Connect." })), icon("server")),
+    dom("div", { className: "card-heading" }, dom("div", {}, dom("h3", { text: "Sota device" }), dom("p", { text: "Активация HWID сама запускает остановленный контейнер; Connect выполняется отдельно." })), icon("server")),
     status,
     dom("div", { className: "device-check" },
       lastCheck ? dom("span", { className: "badge neutral", text: `last_check: HTTP ${lastCheck.http_status ?? "—"} · ${lastCheck.latency_ms ?? "—"} ms · ${lastCheck.stage || "—"}` }) : makeBadge("last_check: нет данных", "neutral")),

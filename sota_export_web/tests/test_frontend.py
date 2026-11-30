@@ -616,7 +616,7 @@ def test_device_panel_status_fields_and_secret_lifecycle():
     assert "last_check: HTTP" in panel
     assert "latency_ms" in panel
     assert "lastCheck.stage" in panel
-    assert "Start только контейнер; HWID активируется после login+Connect." in panel
+    assert "Активация HWID сама запускает остановленный контейнер; Connect выполняется отдельно." in panel
     assert "props: { value: state.preferredDeviceServers.get(group.group_id) || current.server || \"\" }" in panel
     assert "clearKey: true" in panel
     assert "options.accessInput.value = \"\";" in JS

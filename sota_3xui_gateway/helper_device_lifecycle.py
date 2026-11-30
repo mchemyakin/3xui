@@ -377,6 +377,11 @@ class DeviceLifecycleManager:
         key_path = self._secret(group_id, params)
         backup = self.backup()
         self.backup_state(backup["backup_id"])
+        if not self._status(group_id)["running"]:
+            self._action(group_id, "start")
+            config = self._idle_config(group_id)
+            config["started_at"] = self._timestamp(self.clock())
+            self._save_idle(group_id, config)
         self._action(group_id, "login", input_text="" if key_path is None else None)
         return {"device": self._status(group_id), "backup_id": backup["backup_id"]}
 

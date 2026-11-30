@@ -36,6 +36,7 @@
 - Production `v1.0.22`: group.create + stopped device provision + delete успешны; Unassigned read-back содержит IP addresses; logout button установлен, services active.
 - Добавлен per-group `inbound.set_sni`: hostname validation, serverNames/dest/target через official update с backup/read-back, clients/keypairs сохраняются. Group DTO/UI содержат SNI, broker render использует его; после изменения нужно обновить внешние ключи. Production `v1.0.23`: временная группа, SNI=example.com, rendered key содержит тот же SNI, client/group удалены.
 - Повторяемый country assignment bug: stale custom listeners удалённых групп вызывали лишний Xray template preflight через cached Xui session; fresh backend Finland/Sweden назначал сразу. Теперь listeners фильтруются по active layout, Sota-only assignment их не вызывает. Read-only XUI preflight может один раз reauth при generic unsuccessful cached-session response; mutation validation не повторяется. Regression: последовательные FI/SE без template calls + generic read-only reauth. Production `v1.0.24`: NL=20, FI=8, SE=32, затем последовательно через long-lived helper LV=7 и DE=20; sing-box config valid, services active.
+- HWID activation на новых groups падала потому что containers были Created, login требовал отдельный Start и скрывал `container_not_running` за generic error. Теперь явный device.login делает start grace + start + login, но никогда не выполняет VPN Connect. Regression проверяет точный action order и stopped idle behavior.
 - Предыдущий Sota export остаётся blocked: одна job завершилась `HTTP 408` на этапе profile, ZIP/pool import не выполнялись.
 
 ## Pool workflow и UI
@@ -71,15 +72,15 @@
 
 ## Проверки
 
-- Helper: **318 passed, 2 skipped** локально.
+- Helper: **319 passed, 2 skipped** локально.
 - Web: **167 passed, 3 skipped** локально; одно существующее StarletteDeprecationWarning.
 - GitHub CI имеет 8 pre-existing failures в `test_device_action.py` (`chown ... Operation not permitted` на runner); те же failures были у предыдущего commit/release и не относятся к группам/UI.
 - External VLESS latency: `tested=116`, `succeeded=116`, `failed=0`; Sota export HTTP 408 без retry.
 
 ## Release
 
-- Version: `v1.0.24`.
-- Commit subject: `Isolate Sota assignments from stale custom sessions` + handoff follow-up.
-- Source asset: `3xui-1.0.24-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Version: `v1.0.25`.
+- Commit subject: `Start devices during explicit HWID activation` + handoff follow-up.
+- Source asset: `3xui-1.0.25-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**

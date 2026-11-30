@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer, the root helper and si
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.24` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.25` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.24/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.25/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.24` source archive, including `sota_export_web`, before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.25` source archive, including `sota_export_web`, before installing it.
 2. Downloads official 3x-ui `v3.11.0`, verifies its pinned SHA-256 digest, installs the native `/usr/local/x-ui` layout, and completes its HTTPS/API health checks first.
 3. Generates persistent random admin credentials and random panel/subscription paths only on a fresh install. The certificate contains the server IPv4 SAN.
 4. Uses admin TCP `18443`, subscription TCP `18444`, and reserves TCP `38443` for a future AUTO inbound without creating that inbound.
@@ -239,7 +239,7 @@ Latency proxy settings accept only `vless://` TCP/xHTTP/gRPC REALITY links and `
 
 ## Device lifecycle
 
-`device.provision` validates an existing managed group and runs the packaging `provision.sh` plus compose `create.sh` without starting the container, logging in, or connecting. Independent machine-id and device state are preserved; `group.create(create_device=true)` uses the same no-start path. Access keys are accepted only as secret input or a mode-`0600` key file, stored root-only and redacted from operation fingerprints/results/logs. `device.start` starts only the container; `device.login` never prints key material; `device.connect` performs one exact-server connection and verifies the actual loopback listener. `device.disconnect` and `device.stop` preserve state. `device.check` performs one sanitized HTTPS check and returns ok/http status/latency/stage. `device.list` exposes only running/authenticated/connected/proxy/server/last-check metadata plus `auto_stop`, `idle_seconds`, and sanitized `last_activity`. `device.set_idle` validates and backs up per-group settings without starting or stopping the device immediately. Auto-stop defaults to `auto_stop=true` and 900 seconds; zero disables it, with a minimum nonzero value of 60 seconds. `device.start` records start time for grace. The production watchdog runs every 60 seconds, counts only established Local proxy TCP connections (never pings), and stops a device only after both start grace and the configured idle period expire without established connections. Machine-id and connection state are preserved. Dynamic proxy ports follow `group-4=2080`, `group-1..3=2080+N`, and `group-N>=5=2079+N`, including `group-6=2085`, with uniqueness and range validation.
+`device.provision` validates an existing managed group and runs the packaging `provision.sh` plus compose `create.sh` without starting the container, logging in, or connecting. Independent machine-id and device state are preserved; `group.create(create_device=true)` uses the same no-start path. Access keys are accepted only as secret input or a mode-`0600` key file, stored root-only and redacted from operation fingerprints/results/logs. `device.start` starts only the container; `device.login` never prints key material and starts a created/stopped container before explicit activation without enabling VPN Connect; `device.connect` performs one exact-server connection and verifies the actual loopback listener. `device.disconnect` and `device.stop` preserve state. `device.check` performs one sanitized HTTPS check and returns ok/http status/latency/stage. `device.list` exposes only running/authenticated/connected/proxy/server/last-check metadata plus `auto_stop`, `idle_seconds`, and sanitized `last_activity`. `device.set_idle` validates and backs up per-group settings without starting or stopping the device immediately. Auto-stop defaults to `auto_stop=true` and 900 seconds; zero disables it, with a minimum nonzero value of 60 seconds. `device.start` records start time for grace. The production watchdog runs every 60 seconds, counts only established Local proxy TCP connections (never pings), and stops a device only after both start grace and the configured idle period expire without established connections. Machine-id and connection state are preserved. Dynamic proxy ports follow `group-4=2080`, `group-1..3=2080+N`, and `group-N>=5=2079+N`, including `group-6=2085`, with uniqueness and range validation.
 
 ## Official device local proxy binding
 
@@ -306,7 +306,7 @@ systemctl daemon-reload
 systemctl reset-failed x-ui
 ```
 
-These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.24 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
+These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.25 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
 
 ## Five-device Docker fleet (group-1 through group-5)
 
@@ -399,4 +399,4 @@ Not covered by CI: a public browser's trust flow, real upstream VPN connectivity
 
 ## Release packaging
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.24 version default is preparation only and does not itself create a tag or release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.25 version default is preparation only and does not itself create a tag or release.
