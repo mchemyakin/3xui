@@ -1,5 +1,6 @@
 import copy
 import json
+import time
 
 from tests.test_helper_api import helper_setup, request
 
@@ -242,6 +243,7 @@ def test_attach_detach_official_routes_and_payloads(monkeypatch):
     monkeypatch.setattr(XuiApi, "_request", fake_request)
     api = XuiApi.__new__(XuiApi)
     api._logged_in = True
+    api._auth_acquired_at = time.monotonic()
     api._csrf = "fake-csrf"
 
     api.attach_client("macbook@example.com", 42)

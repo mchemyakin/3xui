@@ -3,6 +3,7 @@ import io
 import json
 import sqlite3
 import struct
+import time
 import zipfile
 from pathlib import Path
 
@@ -237,6 +238,7 @@ def test_update_client_uses_official_full_object_endpoint(monkeypatch):
     monkeypatch.setattr(XuiApi, "_request", fake_request)
     api = XuiApi.__new__(XuiApi)
     api._logged_in = True
+    api._auth_acquired_at = time.monotonic()
     api._csrf = "fake-csrf"
     client = {
         "id": "00000000-0000-4000-8000-000000000001",
@@ -264,6 +266,7 @@ def test_update_inbound_uses_official_full_object_endpoint(monkeypatch):
     monkeypatch.setattr(XuiApi, "_request", fake_request)
     api = XuiApi.__new__(XuiApi)
     api._logged_in = True
+    api._auth_acquired_at = time.monotonic()
     api._csrf = "fake-csrf"
     inbound = {
         "id": 42,

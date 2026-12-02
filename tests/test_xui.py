@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import sqlite3
+import time
 import urllib.error
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from sota_3xui_gateway.groups import GROUPS
 from sota_3xui_gateway.state import GenerationStore
 from sota_3xui_gateway.xui import (
     PUBLIC_PORTS,
+    _SESSION_LIFETIME_SECONDS,
     AdditionalClientStore,
     BackupPaths,
     XuiApi,
@@ -391,7 +393,7 @@ def test_additional_client_create_and_noop_preserves_existing_state(tmp_path, fa
     assert state.sub_id not in repr(state)
 
 
-@pytest.mark.parametrize("expired_kind", ["http401", "http403", "json-session", "securecookie", "json-generic-read-only"])
+@pytest.mark.parametrize("expired_kind", ["http401", "http403", "http404", "json-session", "securecookie", "json-generic-read-only"])
 def test_api_reauthenticates_expired_session_and_refreshes_csrf(expired_kind):
     api = XuiApi(fake_connection())
     api._logged_in = True
@@ -445,6 +447,95 @@ def test_api_reauthenticates_expired_session_and_refreshes_csrf(expired_kind):
     ]
     assert calls[-1][1].get_header("X-csrf-token") == "fresh-csrf-2"
     assert api._logged_in is True
+
+
+def test_api_keeps_reauthenticating_when_the_retry_also_fails():
+    api = XuiApi(fake_connection())
+    api._logged_in = True
+    api._csrf = "stale-csrf"
+    calls = []
+
+    class Response:
+        def __init__(self, document):
+            self.document = json.dumps(document).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return self.document
+
+    class Opener:
+        def open(self, request, timeout):
+            path = request.full_url.removeprefix(api._connection.panel_url)
+            calls.append(path)
+            if path == "panel/api/inbounds/list":
+                raise urllib.error.HTTPError(request.full_url, 404, "not found", None, None)
+            if path == "csrf-token":
+                return Response({"success": True, "obj": "fresh-csrf"})
+            if path == "login":
+                return Response({"success": True})
+            raise AssertionError(path)
+
+    api._opener = Opener()
+
+    with pytest.raises(XuiError, match="HTTP 404"):
+        api.list_inbounds()
+    assert api._logged_in is False
+    assert calls.count("login") == 1
+
+    with pytest.raises(XuiError, match="HTTP 404"):
+        api.list_inbounds()
+    assert api._logged_in is False
+    assert calls.count("login") > 1
+
+
+def test_api_rotates_the_session_before_the_panel_ttl_expires():
+    assert _SESSION_LIFETIME_SECONDS < 6 * 60 * 60
+    api = XuiApi(fake_connection())
+    api._logged_in = True
+    api._csrf = "stale-csrf"
+    api._auth_acquired_at = time.monotonic()
+    calls = []
+
+    class Response:
+        def __init__(self, document):
+            self.document = json.dumps(document).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, limit):
+            return self.document
+
+    class Opener:
+        def open(self, request, timeout):
+            path = request.full_url.removeprefix(api._connection.panel_url)
+            calls.append(path)
+            if path == "csrf-token":
+                return Response({"success": True, "obj": "fresh-csrf"})
+            if path == "login":
+                return Response({"success": True})
+            raise AssertionError(path)
+
+    api._opener = Opener()
+
+    api._login()
+    assert calls == []
+    assert api._csrf == "stale-csrf"
+
+    api._auth_acquired_at = time.monotonic() - _SESSION_LIFETIME_SECONDS
+    api._login()
+    assert calls == ["csrf-token", "login", "csrf-token"]
+    assert api._csrf == "fresh-csrf"
+    assert api._logged_in is True
+    assert time.monotonic() - api._auth_acquired_at < 1
 
 
 def test_api_does_not_reauthenticate_ordinary_api_validation_errors():
@@ -507,6 +598,7 @@ def test_client_api_methods_use_official_payloads(monkeypatch):
     monkeypatch.setattr(XuiApi, "_request", fake_request)
     api = XuiApi.__new__(XuiApi)
     api._logged_in = True
+    api._auth_acquired_at = time.monotonic()
     api._csrf = "fake-csrf"
     client = {"id": "fake-uuid", "email": "macbook", "subId": "fake-sub-id"}
 
@@ -850,6 +942,7 @@ def test_xray_template_api_accepts_string_envelope_and_preserves_test_url(monkey
     monkeypatch.setattr(XuiApi, "_request", fake_request)
     api = XuiApi.__new__(XuiApi)
     api._logged_in = True
+    api._auth_acquired_at = time.monotonic()
     api._csrf = "fake-csrf"
 
     loaded, test_url = api.get_xray_template()

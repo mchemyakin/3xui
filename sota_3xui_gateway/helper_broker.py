@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from .broker import BrokerManager, BrokerServices
 from .broker_render import render_document
 from .helper_sanitize import HelperError
+
+LOGGER = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -36,7 +39,11 @@ class HelperBroker:
                 return attribute(*args, **kwargs)
             except HelperError:
                 raise
-            except Exception:
+            except Exception as exc:
+                # The caller only ever receives the typed code, so without this
+                # line journald cannot tell a dead panel session apart from a
+                # corrupt state file. Class name only: no message, no operands.
+                LOGGER.warning("broker.%s failed with %s", name, type(exc).__name__)
                 raise HelperError("xui_error") from None
         return guarded
 

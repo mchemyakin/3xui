@@ -6,6 +6,7 @@ import hashlib
 import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -87,6 +88,7 @@ from .xui import (
     write_subscription_urls,
 )
 
+LOGGER = logging.getLogger(__name__)
 PROTOCOL_VERSION = 1
 SING_BOX_SERVICE = "sota-sing-box"
 POLAND_SERVICE = "sota-xray-poland"
@@ -2401,7 +2403,8 @@ class HelperAPI:
             additional_states = self.additional_state.load()
         except HelperError:
             raise
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("client records read failed with %s", type(exc).__name__)
             raise HelperError("xui_error") from None
         core_by_identity = {
             (state.group_id, state.client_uuid, state.sub_id): group_id

@@ -253,10 +253,13 @@ class BrokerManager:
         return {"server": server, "changed": True, "backup_id": backup["backup_id"]}
 
     def client_list(self) -> dict[str, Any]:
+        # One panel read for the whole list; _occurrences would otherwise repeat
+        # panel/api/inbounds/list once per client.
+        inbounds = self.services.api.list_inbounds()
         result = []
         for metadata in self.store.servers()["clients"]:
             state = self._state(metadata["client_id"])
-            occurrences = self._occurrences(state.email)
+            occurrences = self._occurrences(state.email, inbounds)
             canonical = occurrences[0][2] if occurrences else {}
             result.append(self._client_dto(state, metadata, canonical))
         return {"clients": result}

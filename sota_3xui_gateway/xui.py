@@ -12,6 +12,7 @@ import sqlite3
 import ssl
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +36,18 @@ DEFAULT_XUI_DATABASE = Path("/etc/x-ui/x-ui.db")
 DEFAULT_BACKUP_ROOT = Path("/var/lib/sota-3xui-gateway/backups")
 _MAX_API_RESPONSE = 16 * 1024 * 1024
 _MAX_ENV_BYTES = 64 * 1024
+# 3x-ui answers a request that carries an expired or otherwise unusable session
+# with an empty HTTP 404, not with 401/403 and not with a JSON envelope. A real
+# missing object is reported as success:false with HTTP 200, so 404 here only
+# ever means the session itself is gone.
+_DEAD_SESSION_STATUSES = frozenset({401, 403, 404})
+_READ_ONLY_PREFLIGHT_PATHS = frozenset({
+    "panel/api/inbounds/list", "panel/api/clients/list", "panel/api/xray/"
+})
+# The panel session cookie lives for six hours. A helper process lives for days,
+# so it must rotate the session before it lapses rather than discover the dead
+# session through a user request.
+_SESSION_LIFETIME_SECONDS = 4 * 60 * 60
 
 
 def legacy_managed_remark(group_id: str) -> str:
@@ -226,10 +239,12 @@ class XuiApi:
         )
         self._csrf: str | None = None
         self._logged_in = False
+        self._auth_acquired_at = time.monotonic()
 
     def _reset_auth(self) -> None:
         self._logged_in = False
         self._csrf = None
+        self._auth_acquired_at = 0.0
         self._cookies.clear()
 
     def _request(
@@ -265,7 +280,7 @@ class XuiApi:
             with self._opener.open(request, timeout=self._timeout) as response:
                 body = response.read(_MAX_API_RESPONSE + 1)
         except urllib.error.HTTPError as exc:
-            if exc.code in {401, 403}:
+            if exc.code in _DEAD_SESSION_STATUSES:
                 if self._logged_in and _reauthenticate:
                     self._reset_auth()
                     self._login()
@@ -295,9 +310,7 @@ class XuiApi:
                 marker in message.casefold()
                 for marker in ("login", "session", "unauthorized", "forbidden", "csrf", "cookie")
             )
-            read_only_preflight = path in {
-                "panel/api/inbounds/list", "panel/api/clients/list", "panel/api/xray/"
-            }
+            read_only_preflight = path in _READ_ONLY_PREFLIGHT_PATHS
             if (auth_expired or read_only_preflight) and self._logged_in:
                 if _reauthenticate:
                     self._reset_auth()
@@ -315,6 +328,8 @@ class XuiApi:
         return document
 
     def _login(self) -> None:
+        if self._logged_in and time.monotonic() - self._auth_acquired_at >= _SESSION_LIFETIME_SECONDS:
+            self._reset_auth()
         if self._logged_in:
             return
         token = self._request("csrf-token").get("obj")
@@ -334,6 +349,7 @@ class XuiApi:
             raise XuiApiError("XUI API did not provide a session CSRF token")
         self._csrf = token
         self._logged_in = True
+        self._auth_acquired_at = time.monotonic()
 
     def list_inbounds(self) -> list[dict[str, Any]]:
         self._login()

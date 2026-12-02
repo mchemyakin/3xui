@@ -243,3 +243,23 @@ def test_broker_create_partial_resume_and_fail_closed_render(helper_setup):
     })
     rendered = helper.handle(request("broker.render", {"client_id": "client-1", "format": "raw"}))
     assert rendered["error"]["code"] == "xui_error"
+
+
+def test_broker_client_list_reads_the_panel_once_for_the_whole_list(helper_setup):
+    helper, _, _, api, *_ = helper_setup
+    server_id = create_server(helper)
+    for index in range(3):
+        created = helper.handle(request("broker.client.create", {
+            "server_id": server_id,
+            "group_id": "group-1",
+            "group_ids": ["group-1"],
+            "display_name": f"Key {index + 1}",
+            "operation_id": f"broker-client-{index + 1}",
+        }))
+        assert created["ok"] is True
+
+    before = api.list_calls
+    listed = helper.handle(request("broker.client.list"))
+    assert listed["ok"] is True
+    assert len(listed["result"]["clients"]) == 3
+    assert api.list_calls - before == 1
