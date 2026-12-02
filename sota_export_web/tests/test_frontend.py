@@ -245,6 +245,9 @@ def test_quarantine_badges_reason_streak_and_selection_guard():
     assert "2 good <=250 ms возвращают" in JS
     assert "последний node не отключается" in JS
     assert 'selected ? "Проблемный, резервный маршрут" : "Degraded"' in JS
+    assert "quarantineBadges(server, selected, true)" in JS
+    assert 'omitStreak ? null : makeBadge(streak, "neutral")' in JS
+    assert "dom(\"small\", { text: `last tested: ${formatDate(server.last_tested)}` })" in JS
     assert "if (quarantineState(server).quarantined || state.selectionPending) return;" in JS
     assert 'button.dataset.selectionDisabled === "true"' in JS
 
@@ -691,7 +694,7 @@ def test_group_sni_editor_uses_official_update_and_warns_about_old_keys():
     assert 'method: "PATCH"' in source
     assert "serverNames/dest/target" in source
     assert "Старые ключи придётся обновить" in source
-    panel = JS[JS.index("const renderGroupPanel"):JS.index("if (groups.length) container.append(renderGroupTabs")]
+    panel = JS[JS.index("const renderGroupPanel"):JS.index("if (groups.length) side.append(renderGroupTabs")]
     assert "SNI для новых ключей" in panel
     assert "saveGroupSni(group, sniInput, sniSave)" in panel
 
@@ -745,6 +748,18 @@ def test_group_create_device_defaults_optional_secret_and_server_preselection():
     assert "без auto login/connect" in form
     assert "container создаётся без auto login/connect" in form.lower()
     assert "deviceLoginPath" in JS
+
+
+def test_group_device_panel_is_collapsed_with_status_in_summary():
+    panel = JS[JS.index("function renderDevicePanel"):JS.index("async function runDeviceAction")]
+    assert 'dom("details", { className: "device-panel group-device"' in panel
+    assert 'dom("summary", {}' in panel
+    assert "HWID, access key, Connect и auto-stop." in panel
+    assert panel.index('dom("summary", {}') < panel.index("device-form")
+    assert "group-device-body" in panel
+    assert ".group-device { padding:0; }" in CSS
+    assert ".group-device-body" in CSS
+    assert ".group-device[open]>summary>.group-device-heading>.icon" in CSS
 
 
 def test_device_responsive_styles():
@@ -909,7 +924,6 @@ def test_unassigned_pool_search_country_address_latency_status_custom_filters():
         "unassigned-latency",
         "unassigned-status",
         "unassigned-custom",
-        "unassigned-hide-assigned",
     ):
         assert f'id: "{element_id}"' in pool
     assert "Search node/country/address" in pool
@@ -924,12 +938,22 @@ def test_unassigned_pool_search_country_address_latency_status_custom_filters():
     assert "value >= 400" in JS
     assert 'custom.value === "custom" ? entry.server.custom === true' in pool
     assert 'status.value === "error"' in pool
-    assert "hideAssigned.checked" in pool
+    assert "const free = filtered.filter((entry) => !entry.assignedGroup);" in pool
+    assert "const assigned = filtered.filter((entry) => entry.assignedGroup);" in pool
+    assert 'countryBlocks(free, true)' in pool
+    assert 'countryBlocks(assigned, false)' in pool
+    assert 'className: "pool-assigned"' in pool
+    assert "Уже выбрано в группах" in pool
+    assert "Свободных узлов нет" in pool
+    assert ".pool-assigned" in CSS
+    assert ".pool-free-empty" in CSS
 
 
 def test_unassigned_pool_country_blocks_select_visible_and_sticky_assignment():
     pool = JS[JS.index("function createUnassignedPool"):JS.index("function renderActiveGroups")]
-    assert 'className: "pool-country", props: { open: true }' in pool
+    assert 'className: "pool-country", props: { open }' in pool
+    assert "selectVisible.disabled = free.length === 0;" in pool
+    assert "if (entry.server.node_id && !entry.assignedGroup) selectedNodes.add(entry.server.node_id);" in pool
     assert "Выбрать текущую страну" in pool
     assert "Выбрать все видимые" in pool
     assert "Снять выбор" in pool
@@ -954,6 +978,43 @@ def test_unassigned_pool_empty_and_408_states():
     assert 'response.status === 408' in JS
     assert "Каталог не получен (408)" in JS
     assert "автоматического retry нет" in JS
+
+
+def test_groups_page_puts_group_settings_and_pool_in_two_columns():
+    active = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    assert 'className: "groups-layout"' in active
+    assert 'className: "groups-side"' in active
+    assert 'className: "groups-main"' in active
+    assert 'side.append(renderGroupTabs(groups, renderGroupPanel, "Upstream-группы"))' in active
+    assert "main.append(createUnassignedPool(" in active
+    assert "container.append(side, main)" in active
+    assert re.search(r"\.groups-layout\s*\{\s*display:grid;\s*grid-template-columns:minmax\(330px,\.85fr\) minmax\(0,1\.15fr\);", CSS)
+    assert ".groups-layout { grid-template-columns:1fr; }" in CSS
+    assert ".groups-side,.groups-main { display:grid;" in CSS
+
+
+def test_groups_page_collapses_export_job_and_auto_rules_by_default():
+    page = JS[JS.index("function renderGroupsPage"):JS.index("function updateCustomState")]
+    assert 'className: "section-collapse", props: { open: Boolean(activeExportJob()) }' in page
+    assert 'attrs: { id: "export-panel" }' in page
+    assert 'className: "notice-details"' in page
+    assert "Пороги Auto и quarantine" in page
+    assert "2 bad passes: >= 400 ms" in page
+    assert re.search(r"\.section-collapse\s*\{\s*overflow:hidden;", CSS)
+    assert ".notice-details>summary" in CSS
+
+
+def test_group_card_moves_port_and_node_count_into_heading_badges():
+    active = JS[JS.index("function renderActiveGroups"):JS.index("function renderGroupsPage")]
+    panel = active[active.index("const renderGroupPanel"):active.index("if (groups.length)")]
+    assert 'className: "card group-card compact"' in panel
+    assert 'className: "group-heading-meta"' in panel
+    assert "makeBadge(`Port " in panel
+    assert "makeBadge(`Nodes " in panel
+    assert 'dom("dt", { text: "Public port" })' not in panel
+    assert 'dom("dt", { text: "Nodes" })' not in panel
+    assert ".compact input,.compact select { min-height:34px;" in CSS
+    assert ".group-heading-meta" in CSS
 
 
 def test_servers_renamed_keys_and_no_socks_text_anywhere():

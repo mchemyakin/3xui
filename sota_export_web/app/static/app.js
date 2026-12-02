@@ -538,13 +538,14 @@ function quarantineState(server) {
   return { disabled, degraded, quarantined: disabled || degraded };
 }
 
-function quarantineBadges(server, selected = false) {
+function quarantineBadges(server, selected = false, omitStreak = false) {
   const quarantine = quarantineState(server);
   if (!quarantine.quarantined) return [];
   const label = quarantine.disabled ? "Отключён" : selected ? "Проблемный, резервный маршрут" : "Degraded";
+  const streak = `bad ${formatNumber(server.bad_streak ?? 0)} · good ${formatNumber(server.good_streak ?? 0)}`;
   return [
     makeBadge(label, quarantine.disabled ? "danger" : "warning", quarantine.disabled ? "alert" : null),
-    makeBadge(`bad ${formatNumber(server.bad_streak ?? 0)} · good ${formatNumber(server.good_streak ?? 0)}`, "neutral"),
+    omitStreak ? null : makeBadge(streak, "neutral"),
   ];
 }
 
@@ -1210,23 +1211,28 @@ function renderDevicePanel(group, generation, device) {
   });
   const idleSave = makeButton("Сохранить auto-stop", { icon: "check", variant: "secondary", small: true });
   idleSave.addEventListener("click", () => saveDeviceIdle(group, idleEnabled, idleMinutes, idleSave));
-  return dom("section", { className: "device-panel", attrs: { "aria-label": `Sota device ${group.group_id}` } },
-    dom("div", { className: "card-heading" }, dom("div", {}, dom("h3", { text: "Sota device" }), dom("p", { text: "Активация HWID сама запускает остановленный контейнер; Connect выполняется отдельно." })), icon("server")),
-    status,
-    dom("div", { className: "device-check" },
-      lastCheck ? dom("span", { className: "badge neutral", text: `last_check: HTTP ${lastCheck.http_status ?? "—"} · ${lastCheck.latency_ms ?? "—"} ms · ${lastCheck.stage || "—"}` }) : makeBadge("last_check: нет данных", "neutral")),
-    dom("div", { className: "device-form" },
-      dom("div", { className: "field" }, dom("label", { text: "Sota access key / Device ID", attrs: { for: access.id } }), access),
-      dom("div", { className: "field" }, dom("label", { text: "country_id (фильтр)", attrs: { for: country.id } }), country),
-      dom("div", { className: "field" }, dom("label", { text: "Сервер для Connect (точный tag)", attrs: { for: server.id } }), server, list,
-        dom("p", { className: "field-hint", text: "Нужен только для подключения официального Docker-клиента. Не меняет основной upstream группы." }))),
-    dom("div", { className: "device-actions" }, start, stop, login, connect, disconnect, check),
-    dom("div", { className: "device-idle-form" },
-      dom("label", { className: "checkbox-field", attrs: { for: idleEnabled.id } }, idleEnabled,
-        dom("span", { text: "Останавливать при неактивности" })),
-      dom("div", { className: "field" }, dom("label", { text: "minutes (0=выключено, 1–10080)", attrs: { for: idleMinutes.id } }), idleMinutes),
-      idleSave),
-    dom("p", { className: "field-hint", text: "Выключается только если нет активных соединений заданное время. Running state сразу не меняется; HWID сохраняется." }),
+  return dom("details", { className: "device-panel group-device", attrs: { "aria-label": `Sota device ${group.group_id}` } },
+    dom("summary", {},
+      dom("div", { className: "group-device-heading" },
+        dom("div", {}, dom("h3", { text: "Sota device" }), dom("p", { text: "HWID, access key, Connect и auto-stop." })),
+        icon("chevron")),
+      status,
+      dom("div", { className: "device-check" },
+        lastCheck ? dom("span", { className: "badge neutral", text: `last_check: HTTP ${lastCheck.http_status ?? "—"} · ${lastCheck.latency_ms ?? "—"} ms · ${lastCheck.stage || "—"}` }) : makeBadge("last_check: нет данных", "neutral"))),
+    dom("div", { className: "group-device-body" },
+      dom("p", { className: "field-hint", text: "Активация HWID сама запускает остановленный контейнер; Connect выполняется отдельно." }),
+      dom("div", { className: "device-form" },
+        dom("div", { className: "field" }, dom("label", { text: "Sota access key / Device ID", attrs: { for: access.id } }), access),
+        dom("div", { className: "field" }, dom("label", { text: "country_id (фильтр)", attrs: { for: country.id } }), country),
+        dom("div", { className: "field" }, dom("label", { text: "Сервер для Connect (точный tag)", attrs: { for: server.id } }), server, list,
+          dom("p", { className: "field-hint", text: "Нужен только для подключения официального Docker-клиента. Не меняет основной upstream группы." }))),
+      dom("div", { className: "device-actions" }, start, stop, login, connect, disconnect, check),
+      dom("div", { className: "device-idle-form" },
+        dom("label", { className: "checkbox-field", attrs: { for: idleEnabled.id } }, idleEnabled,
+          dom("span", { text: "Останавливать при неактивности" })),
+        dom("div", { className: "field" }, dom("label", { text: "minutes (0=выключено, 1–10080)", attrs: { for: idleMinutes.id } }), idleMinutes),
+        idleSave),
+      dom("p", { className: "field-hint", text: "Выключается только если нет активных соединений заданное время. Running state сразу не меняется; HWID сохраняется." })),
   );
 }
 
@@ -1477,13 +1483,13 @@ function assignmentNode(server, country, selectedNodes, onSelectionChange, optio
   }
   row.append(dom("span", { className: "assignment-node-main" },
     dom("strong", { className: "code", text: serverDisplayName(server) }),
-    dom("small", { text: `${countryName} · last tested: ${formatDate(server.last_tested)}` }),
+    dom("small", { text: `last tested: ${formatDate(server.last_tested)}` }),
     quarantine.quarantined ? dom("small", { className: "quarantine-note", text: quarantineSummary(server) }) : null));
   row.append(dom("span", { className: "server-badges" },
     options.assignedGroup ? makeBadge(options.assignedGroup.display_name || options.assignedGroup.group_id, "accent") : options.showAssignment ? makeBadge("Unassigned", "neutral") : null,
     transportBadge(server),
     latencyBadge(server),
-    quarantineBadges(server, selected),
+    quarantineBadges(server, selected, true),
     server.default ? makeBadge("Default", "accent") : null,
     selected && !options.directSelection && !quarantine.degraded ? makeBadge("Основной", "success", "check") : null));
   if (options.directSelection && group && options.generation) {
@@ -1633,8 +1639,7 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
     dom("option", { text: "Sota + Custom", attrs: { value: "" } }),
     dom("option", { text: "Только Sota", attrs: { value: "sota" } }),
     dom("option", { text: "Только Custom", attrs: { value: "custom" } }));
-  const hideAssigned = dom("input", { attrs: { id: "unassigned-hide-assigned", type: "checkbox" } });
-  const poolCount = makeBadge("0 из 0", "neutral");
+  const poolCount = makeBadge("0 свободно", "neutral");
   const selectVisible = makeButton("Выбрать все видимые", { icon: "check", variant: "secondary", small: true });
   const clearSelection = makeButton("Снять выбор", { icon: "close", variant: "secondary", small: true });
   const clearPool = makeButton("Удалить Sota pool", { icon: "close", variant: "danger", small: true });
@@ -1673,28 +1678,16 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
         && (!country.value || entry.countryId === country.value)
         && poolLatencyMatches(entry.server, latency.value)
         && statusMatches
-        && customMatches
-        && (!hideAssigned.checked || !entry.assignedGroup);
+        && customMatches;
     });
   };
-  const renderPool = () => {
-    const filtered = filteredEntries();
-    poolCount.textContent = `${formatNumber(filtered.length)} из ${formatNumber(entries.length)}`;
-    selectVisible.disabled = filtered.length === 0;
-    if (!entries.length) {
-      content.replaceChildren(dom("div", { className: "card" }, emptyState("Unassigned pool пуст", "После import новые nodes появятся здесь без автогрупп.", "server")));
-      return;
-    }
-    if (!filtered.length) {
-      content.replaceChildren(dom("div", { className: "card" }, emptyState("Ничего не найдено", "Измените search, country, latency, status или custom filters. Новых запросов нет.", "server")));
-      return;
-    }
+  const countryBlocks = (list, open) => {
     const countries = new Map();
-    for (const entry of filtered) {
+    for (const entry of list) {
       if (!countries.has(entry.countryId)) countries.set(entry.countryId, { name: entry.countryName, entries: [] });
       countries.get(entry.countryId).entries.push(entry);
     }
-    const blocks = [...countries.values()].sort((a, b) => a.name.localeCompare(b.name, "ru-RU")).map((countryBlock) => {
+    return [...countries.values()].sort((a, b) => a.name.localeCompare(b.name, "ru-RU")).map((countryBlock) => {
       const selectCountry = makeButton("Выбрать текущую страну", { icon: "check", variant: "secondary", small: true });
       selectCountry.addEventListener("click", () => {
         for (const entry of countryBlock.entries) {
@@ -1703,7 +1696,7 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
         updateSelection();
         renderPool();
       });
-      return dom("details", { className: "pool-country", props: { open: true } },
+      return dom("details", { className: "pool-country", props: { open } },
         dom("summary", {}, icon("chevron"), dom("span", { text: `${countryBlock.name} · ${formatNumber(countryBlock.entries.length)}` })),
         dom("div", { className: "pool-country-body" },
           dom("div", { className: "pool-country-actions" }, selectCountry),
@@ -1722,14 +1715,42 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
             },
           )))));
     });
+  };
+  const renderPool = () => {
+    const filtered = filteredEntries();
+    const free = filtered.filter((entry) => !entry.assignedGroup);
+    const assigned = filtered.filter((entry) => entry.assignedGroup);
+    poolCount.textContent = `${formatNumber(free.length)} свободно · ${formatNumber(assigned.length)} в группах`;
+    selectVisible.disabled = free.length === 0;
+    if (!entries.length) {
+      content.replaceChildren(dom("div", { className: "card" }, emptyState("Unassigned pool пуст", "После import новые nodes появятся здесь без автогрупп.", "server")));
+      return;
+    }
+    if (!filtered.length) {
+      content.replaceChildren(dom("div", { className: "card" }, emptyState("Ничего не найдено", "Измените search, country, latency, status или custom filters. Новых запросов нет.", "server")));
+      return;
+    }
+    const blocks = countryBlocks(free, true);
+    if (!free.length) {
+      blocks.push(dom("div", { className: "card pool-free-empty" }, emptyState("Свободных узлов нет", "Под фильтры подходят только nodes, уже назначенные группам. Разверните блок ниже, чтобы переместить node между группами или вернуть его в pool.", "server")));
+    }
+    if (assigned.length) {
+      blocks.push(dom("details", { className: "pool-assigned" },
+        dom("summary", {}, icon("chevron"),
+          dom("span", { text: "Уже выбрано в группах" }),
+          makeBadge(`узлов: ${formatNumber(assigned.length)}`, "accent"),
+          makeBadge(`стран: ${formatNumber(new Set(assigned.map((entry) => entry.countryId)).size)}`, "neutral"),
+          dom("small", { className: "pool-assigned-hint", text: "Разверните, чтобы переместить node между группами или вернуть в pool." })),
+        dom("div", { className: "pool-assigned-body" }, countryBlocks(assigned, false))));
+    }
     content.replaceChildren(...blocks);
   };
-  for (const input of [search, country, latency, status, custom, hideAssigned]) {
+  for (const input of [search, country, latency, status, custom]) {
     input.addEventListener(input === search ? "input" : "change", renderPool);
   }
   selectVisible.addEventListener("click", () => {
     for (const entry of filteredEntries()) {
-      if (entry.server.node_id) selectedNodes.add(entry.server.node_id);
+      if (entry.server.node_id && !entry.assignedGroup) selectedNodes.add(entry.server.node_id);
     }
     updateSelection();
     renderPool();
@@ -1740,15 +1761,13 @@ function createUnassignedPool(entries, groups, generation, selectedNodes, update
     renderPool();
   });
   const section = dom("section", { className: "section unassigned-pool" },
-    sectionHeading("Unassigned pool", "Единый список без автогрупп: search, filters и checkbox assignment.", dom("div", { className: "button-group" }, poolCount, selectVisible, clearSelection, clearPool)),
+    sectionHeading("Unassigned pool", "Свободные nodes и фильтры; уже выбранные страны — в отдельном свёрнутом блоке. Единый список без автогрупп.", dom("div", { className: "button-group" }, poolCount, selectVisible, clearSelection, clearPool)),
     dom("div", { className: "pool-filters" },
       dom("div", { className: "field" }, dom("label", { text: "Search node/country/address", attrs: { for: search.id } }), search),
       dom("div", { className: "field" }, dom("label", { text: "Country", attrs: { for: country.id } }), country),
       dom("div", { className: "field" }, dom("label", { text: "Latency", attrs: { for: latency.id } }), latency),
       dom("div", { className: "field" }, dom("label", { text: "Status", attrs: { for: status.id } }), status),
-      dom("div", { className: "field" }, dom("label", { text: "Type", attrs: { for: custom.id } }), custom),
-      dom("label", { className: "checkbox-field pool-hide-assigned", attrs: { for: hideAssigned.id } }, hideAssigned,
-        dom("span", { text: "Hide assigned" }))),
+      dom("div", { className: "field" }, dom("label", { text: "Type", attrs: { for: custom.id } }), custom)),
     assignmentBar,
     content);
   renderPool();
@@ -1759,12 +1778,14 @@ function renderActiveGroups(payload, generation) {
   const groups = Array.isArray(payload.groups) ? payload.groups : [];
   const unassigned = Array.isArray(payload.unassigned) ? payload.unassigned : [];
   const selectedNodes = new Set();
-  const container = dom("div", { className: "stack" });
-  const create = makeButton("Создать группу", { icon: "plus", variant: "primary" });
+  const container = dom("div", { className: "groups-layout" });
+  const side = dom("div", { className: "groups-side" });
+  const main = dom("div", { className: "groups-main" });
+  const create = makeButton("Создать группу", { icon: "plus", variant: "primary", small: true });
   create.addEventListener("click", openCreateGroupDialog);
-  container.append(dom("section", { className: "section" },
-    sectionHeading("Upstream-группы", "Одна компактная вкладка на строку; настройки, device, Auto и default открываются только для выбранной группы.", create)));
-  if (!groups.length) container.append(dom("div", { className: "card" }, emptyState("Групп пока нет", "Создайте группу: пустой inbound появится в 3x-ui, затем назначьте узлы из unassigned pool.", "groups")));
+  side.append(dom("section", { className: "section" },
+    sectionHeading("Upstream-группы", "Настройки, device, Auto и default — только для выбранной группы.", create)));
+  if (!groups.length) side.append(dom("div", { className: "card" }, emptyState("Групп пока нет", "Создайте группу: пустой inbound появится в 3x-ui, затем назначьте узлы из unassigned pool.", "groups")));
   const target = dom("select", { attrs: { id: "assignment-target", "aria-label": "Целевая группа для выбранных узлов" } });
   groups.forEach((group) => target.append(dom("option", { text: `${group.display_name || group.group_id} · ${group.group_id}`, attrs: { value: group.group_id } })));
   const selectionCount = dom("span", { className: "selection-count", text: "Выбрано: 0" });
@@ -1829,12 +1850,11 @@ function renderActiveGroups(payload, generation) {
     });
   });
   const assignmentBar = dom("section", { className: "assignment-toolbar assignment-sticky", attrs: { "aria-label": "Перемещение и удаление выбранных узлов" } },
-    dom("div", { className: "assignment-toolbar-copy" }, dom("strong", { text: "Checkbox selection" }), selectionCount,
-      dom("small", { text: "Выберите видимые/текущую страну или отдельные nodes. «Убрать из групп» возвращает их в Unassigned pool." })),
+    dom("div", { className: "assignment-toolbar-copy" }, dom("strong", { text: "Перемещение nodes" }), selectionCount,
+      dom("small", { text: "Отметьте nodes в списке ниже. «Убрать из групп» возвращает их в Unassigned pool." })),
     dom("div", { className: "assignment-controls" }, target, move, remove));
   const renderGroupPanel = (group) => {
     const auto = group.auto || {};
-    const selection = selectedForGeneration(generation, group.group_id) || payload.selections?.[group.group_id] || null;
     const edit = makeButton("Переименовать группу", { icon: "settings", variant: "secondary", small: true });
     edit.addEventListener("click", () => openEditGroupDialog(group, edit));
     const remove = makeButton("Удалить группу", { icon: "close", variant: "danger", small: true });
@@ -1845,14 +1865,15 @@ function renderActiveGroups(payload, generation) {
     });
     const sniSave = makeButton("Сохранить SNI", { icon: "check", variant: "secondary", small: true });
     sniSave.addEventListener("click", () => saveGroupSni(group, sniInput, sniSave));
-    return dom("article", { className: "card group-card" },
+    return dom("article", { className: "card group-card compact" },
       dom("div", { className: "card-heading" },
         dom("div", {}, dom("h2", { text: group.display_name || group.group_id }), dom("p", { className: "code", text: group.group_id })),
-        makeBadge(group.auto_select ? "Auto ON" : "Auto OFF", group.auto_select ? "success" : "neutral")),
+        dom("div", { className: "group-heading-meta" },
+          makeBadge(`Port ${group.public_port ?? group.port ?? "—"}`, "neutral"),
+          makeBadge(`Nodes ${formatNumber(groupNodeIds(group).length)}`, "neutral"),
+          makeBadge(group.auto_select ? "Auto ON" : "Auto OFF", group.auto_select ? "success" : "neutral"))),
       dom("dl", { className: "definition-list group-summary" },
-        dom("div", {}, dom("dt", { text: "Public port" }), dom("dd", { className: "code", text: group.public_port ?? group.port ?? "—" })),
-        dom("div", {}, dom("dt", { text: "Selected / default" }), dom("dd", { text: selectedGroupNode(group, generation.selections || payload.selections) })),
-        dom("div", {}, dom("dt", { text: "Nodes" }), dom("dd", { text: formatNumber(groupNodeIds(group).length) }))),
+        dom("div", {}, dom("dt", { text: "Selected / default" }), dom("dd", { text: selectedGroupNode(group, generation.selections || payload.selections) }))),
       dom("div", { className: "form-row group-sni-form" },
         dom("div", { className: "field" }, dom("label", { text: "SNI для новых ключей", attrs: { for: sniInput.id } }), sniInput,
           dom("p", { className: "field-hint", text: "Hostname без схемы и порта. Меняет serverNames/dest/target. После изменения обновите ключи на внешних панелях." })), sniSave),
@@ -1865,9 +1886,9 @@ function renderActiveGroups(payload, generation) {
           dom("div", {}, dom("dt", { text: "Причина" }), dom("dd", { text: autoSwitchReason(auto.last_switch_reason) })),
           dom("div", {}, dom("dt", { text: "Manual override" }), dom("dd", { text: auto.manual_override ? "Да" : "Нет" })))),
       dom("div", { className: "button-group" }, edit, remove),
-      dom("p", { className: "field-hint", text: "Nodes этой группы находятся в unified pool. Selection: " + (selection?.node_id || "не выбран") + "." }));
+      dom("p", { className: "field-hint", text: "Nodes этой группы находятся в unified pool." }));
   };
-  if (groups.length) container.append(renderGroupTabs(groups, renderGroupPanel, "Upstream-группы"));
+  if (groups.length) side.append(renderGroupTabs(groups, renderGroupPanel, "Upstream-группы"));
   const entries = groups.flatMap((group) => (Array.isArray(group.countries) ? group.countries : []).flatMap((country) =>
     (Array.isArray(country.servers) ? country.servers : []).map((server) => ({
       server,
@@ -1883,7 +1904,8 @@ function renderActiveGroups(payload, generation) {
     countryName: server.country_display_name || server.display_name || server.country_id || "—",
     search: `${server.display_name || ""} ${server.country_id || ""} ${serverDisplayName(server)} ${server.node_id || ""} ${server.address || ""} Unassigned`.toLocaleLowerCase("ru-RU"),
   })));
-  container.append(createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar));
+  main.append(createUnassignedPool(entries, groups, generation, selectedNodes, updateSelection, assignmentBar));
+  container.append(side, main);
   return container;
 }
 
@@ -1896,13 +1918,16 @@ function renderGroupsPage(payload, catalog) {
   const generation = generations.find((item) => item.generation_id === state.selectedGenerationId) || null;
   const active = Boolean(generation && (generation.generation_id === catalog.active_generation_id || generation.active === true));
   const page = dom("div", { className: "stack" },
-    dom("div", { className: "notice" }, icon("shield"),
+    dom("div", { className: "notice groups-notice" }, icon("shield"),
       dom("div", {}, dom("strong", { text: "Единое управление upstream-группами" }),
-        dom("p", { text: "Здесь находятся export/import, generations, assignment, Auto и direct default selection. Замеры вынесены в отдельный раздел. Ручной selection выключает Auto." }),
-        dom("p", { text: "2 bad passes: >= 400 ms или error; candidate <= 250 ms и улучшение >= 150 ms; cooldown 6 часов; без auto return. Страна может быть в разных группах, node — только в одной." }),
-        quarantineLegend())),
-    dom("section", { className: "section" },
-      sectionHeading("Новый Sota export", "Явный запуск; только completed job можно импортировать в staged generation."),
+        dom("p", { text: "Export/import, generations, assignment, Auto и direct default selection. Замеры — в отдельном разделе. Ручной selection выключает Auto. Страна может быть в разных группах, node — только в одной." }),
+        dom("details", { className: "notice-details" },
+          dom("summary", { text: "Пороги Auto и quarantine" }),
+          dom("p", { text: "2 bad passes: >= 400 ms или error; candidate <= 250 ms и улучшение >= 150 ms; cooldown 6 часов; без auto return." }),
+          quarantineLegend()))),
+    dom("details", { className: "section-collapse", props: { open: Boolean(activeExportJob()) } },
+      dom("summary", {}, icon("chevron"), dom("span", { text: "Новый Sota export" }),
+        dom("small", { text: "Явный запуск; только completed job можно импортировать в staged generation." })),
       dom("article", { className: "card", attrs: { id: "export-panel" } })),
     renderGenerationControls(catalog, generation, active));
   if (generation) page.append(active ? renderActiveGroups(payload, generation) : renderReadOnlyGeneration(generation));

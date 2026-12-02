@@ -4,15 +4,15 @@ This repository contains a pinned native 3x-ui installer, the root helper and si
 
 ## Install on a clean Ubuntu 24.04 amd64 host
 
-The repository is private except while installation/tests are performed. Tag `v1.0.26` and its source archive assets must exist before users run this command.
+The repository is private except while installation/tests are performed. Tag `v1.0.27` and its source archive assets must exist before users run this command.
 
 ```bash
-wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.26/install.sh && bash install_3xui.sh
+wget -O install_3xui.sh https://raw.githubusercontent.com/mchemyakin/3xui/v1.0.27/install.sh && bash install_3xui.sh
 ```
 
 Run as root. Any cloud/network firewall must already permit the selected TCP ports; the installer does not change firewall rules. The installer:
 
-1. Downloads and SHA-256-verifies the `v1.0.26` source archive, including `sota_export_web`, before installing it.
+1. Downloads and SHA-256-verifies the `v1.0.27` source archive, including `sota_export_web`, before installing it.
 2. Downloads official 3x-ui `v3.11.0`, verifies its pinned SHA-256 digest, installs the native `/usr/local/x-ui` layout, and completes its HTTPS/API health checks first.
 3. Generates persistent random admin credentials and random panel/subscription paths only on a fresh install. The certificate contains the server IPv4 SAN.
 4. Uses admin TCP `18443`, subscription TCP `18444`, and reserves TCP `38443` for a future AUTO inbound without creating that inbound.
@@ -306,7 +306,7 @@ systemctl daemon-reload
 systemctl reset-failed x-ui
 ```
 
-These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.26 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
+These commands remove panel users, subscriptions, and generated credentials; back up first if they are needed. They do not remove helper, sidecar, or Sota Control units/state and are not a complete v1.0.27 uninstall. The installer does not modify the system Xray binary, firewall, routing, swap, or unrelated Docker projects.
 
 ## Five-device Docker fleet (group-1 through group-5)
 
@@ -399,4 +399,4 @@ Not covered by CI: a public browser's trust flow, real upstream VPN connectivity
 
 ## Release packaging
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.26 version default is preparation only and does not itself create a tag or release.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It uses `git archive` to create `3xui-<version>-source.tar.gz`, explicitly verifies that the archive contains `sota_export_web/deploy/install_public.sh`, writes `<archive>.sha256`, and uploads both to the matching GitHub release. The root installer expects exactly those assets. The v1.0.27 version default is preparation only and does not itself create a tag or release.

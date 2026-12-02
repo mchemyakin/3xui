@@ -47,6 +47,7 @@
 - Device lifecycle/idle действия fail-closed и не запускают периодические network probes.
 - Sota export HTTP 408 на этапе profile обрабатывается как blocked без retry, ZIP/pool import и Sota login не выполнялись.
 - Broker admin mutation exemption ограничен authenticated admin route; public broker exports продолжают требовать scoped Bearer token и revocation checks.
+- Редизайн `#/groups` по запросу пользователя («каша», большие поля): `groups-layout` в две колонки (слева tabs группы + card/Auto/device, справа Unassigned pool), `group-card compact` с Port/Nodes/Auto бейджами в заголовке вместо `definition-list` строк, фильтры пула плотной сеткой (`minmax(132px,1fr)`, search на 2 колонки), карточка Sota device свёрнута в `details` со статус-бейджами в summary, блок «Новый Sota export» свёрнут и раскрывается только при активной job (`open: Boolean(activeExportJob())`), пороги Auto/quarantine — во вложенных `details`. В пуле свободные nodes показаны открытыми, а уже назначенные уходят в свёрнутый `pool-assigned` («Уже выбрано в группах», счётчики узлов и стран); чекбокс `unassigned-hide-assigned` удалён, `Выбрать все видимые` и счётчик считают только свободные. В строке node убраны дубли: префикс страны в `last tested` и второй бейдж `bad N · good M` (`quarantineBadges(..., omitStreak=true)`). Regression: `test_groups_page_puts_group_settings_and_pool_in_two_columns`, `test_groups_page_collapses_export_job_and_auto_rules_by_default`, `test_group_card_moves_port_and_node_count_into_heading_badges`, `test_group_device_panel_is_collapsed_with_status_in_summary`, обновлённые pool-тесты.
 
 ## VLESS latency transport
 
@@ -80,8 +81,8 @@
 
 ## Release
 
-- Version: `v1.0.26`.
+- Version: `v1.0.27`.
 - Commit subject: `Renew the panel session before the helper wedges` + handoff follow-up.
-- Source asset: `3xui-1.0.26-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
+- Source asset: `3xui-1.0.27-source.tar.gz` с отдельным `.sha256`; digest публикуется только в release metadata.
 
 **Правило: никаких секретов в Git или документации. Не добавлять credentials, UUID, HWID, raw tokens, proxy values, private keys, subscription links или содержимое backups.**
